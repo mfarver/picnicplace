@@ -68,7 +68,7 @@ Tried on a real 7B (2026-11-17):
   PicnicPlace icon, the position in green seven-segment digits, the core's messages; Home (after the nozzles-level check), Pause or Resume,
   and Stop; "No connection to the core" after two seconds of silence; the backlight's
   brightness; the link over native USB; the E-stop input (it reads pressed with nothing
-  wired, as a broken wire should).
+  wired, as a broken wire should; a normally open contact is a menuconfig choice).
 - **Learned on the board:** the expander's backlight PWM is inverted (duty 0 is full
   brightness); and the native USB port stays connected to the host whichever way the
   USB/CAN select pin is set.

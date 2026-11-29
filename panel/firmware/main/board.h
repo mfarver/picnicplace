@@ -21,8 +21,9 @@
 #define BOARD_TOUCH_INT 4
 #define BOARD_EXPANDER_ADDR 0x24
 
-/* The E-stop's sensing pole, on the GPIO header: normally closed, pulled up, so a pressed
- * switch or a broken wire both read high. */
+/* The E-stop's sensing pole, on the GPIO header, pulled up. Normally closed (the default),
+ * a pressed switch or a broken wire both read high; normally open (a menuconfig choice), a
+ * pressed switch reads low and a broken wire reads as released. */
 #define BOARD_ESTOP_GPIO 6
 
 /* The I/O expander's pins (EXIO0 to EXIO7); see expander.c. */
@@ -39,6 +40,7 @@ esp_err_t board_i2c_init(i2c_master_bus_handle_t *bus);
 /* Start the RGB screen, with two frame buffers in PSRAM. */
 esp_err_t board_lcd_init(esp_lcd_panel_handle_t *panel);
 
-/* Read the E-stop's sensing pole: true when pressed (or its wire is broken). */
+/* Read the E-stop's sensing pole: true when pressed (or, normally closed, its wire is
+ * broken). */
 bool board_estop_pressed(void);
 void board_estop_init(void);

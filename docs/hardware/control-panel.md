@@ -123,7 +123,10 @@ mounting dimensions against Waveshare's own drawing before cutting an enclosure.
   broken or unplugged wire both read as pressed. The firmware turns on the ESP32's own
   pull-up, but it is weak (about 45 kΩ) and the firmware reads the pin every 50 ms with no
   debounce: next to the machine's stepper wiring, add a 4.7 kΩ resistor from GPIO6 to
-  3.3 V, fitted at the header, so stray pulses cannot read as a press.
+  3.3 V, fitted at the header, so stray pulses cannot read as a press. An E-stop whose
+  second contact is normally open can sense too: choose "Normally open" in `idf.py
+  menuconfig` (PicnicPlace panel → E-stop sensing contact), and GPIO6 pulled low reads as
+  pressed. A broken wire then reads as released, so prefer a normally closed contact.
 
   ![E-stop wiring: pole 1 in the machine's 24 V; pole 2 from GPIO6 to GND, with a 4.7 kΩ pull-up to 3.3 V](panel-estop-wiring.svg)
 - **The backlight:** switched and dimmed by the I/O expander, a small microcontroller with
@@ -368,11 +371,12 @@ test fit. The wiring above wants both of its poles normally closed: one in the m
 reads as pressed. The first panel was built with a MARSTEK 22 mm E-stop instead (10 A,
 aluminum, IP65, [Amazon B0BZTPQ1CJ](https://www.amazon.com/dp/B0BZTPQ1CJ)), which has
 one normally closed and one normally open contact. Wire its normally closed contact in the
-machine's 24 V: that is the pole that must open. Its normally open contact can only sense
-the other way round, closing GPIO6 to GND when pressed, which the panel's firmware does not
-yet read (it takes GPIO6 high as pressed), and a broken wire there reads as released.
-Choose an E-stop with two normally closed contacts (2NC), or one whose contact blocks can
-be changed to two NC blocks, for the wiring as drawn.
+machine's 24 V: that is the pole that must open. Its normally open contact senses the
+other way round, closing GPIO6 to GND when pressed: build the firmware with "Normally
+open" as its E-stop sensing contact (see
+[the reference display](#the-reference-display)). A broken wire there reads as released,
+so for the wiring as drawn choose an E-stop with two normally closed contacts (2NC), or
+one whose contact blocks can be changed to two NC blocks.
 
 ## Other displays
 

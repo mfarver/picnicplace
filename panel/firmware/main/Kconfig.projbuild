@@ -27,4 +27,18 @@ menu "PicnicPlace panel"
             bool "Landscape"
     endchoice
 
+    choice PANEL_ESTOP_CONTACT
+        prompt "E-stop sensing contact"
+        default PANEL_ESTOP_NC
+        help
+            The E-stop contact wired from GPIO6 to GND. Normally closed is the safe choice:
+            a broken or unplugged wire reads as pressed. A normally open contact closes when
+            pressed, so a broken wire reads as released.
+
+        config PANEL_ESTOP_NC
+            bool "Normally closed: GPIO6 high is pressed"
+        config PANEL_ESTOP_NO
+            bool "Normally open: GPIO6 low is pressed (a broken wire reads as released)"
+    endchoice
+
 endmenu

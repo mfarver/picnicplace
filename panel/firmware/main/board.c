@@ -111,5 +111,9 @@ void board_estop_init(void)
 
 bool board_estop_pressed(void)
 {
+#ifdef CONFIG_PANEL_ESTOP_NO
+    return gpio_get_level(BOARD_ESTOP_GPIO) == 0;
+#else
     return gpio_get_level(BOARD_ESTOP_GPIO) != 0;
+#endif
 }

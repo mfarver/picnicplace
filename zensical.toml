@@ -78,6 +78,11 @@ toggle.name = "Switch to system preference"
 icon = "fontawesome/brands/github"
 link = "https://github.com/mfarver/picnicplace"
 
+[[project.extra.social]]
+icon = "fontawesome/brands/discord"
+link = "https://discord.gg/t3hbxJZkPN"
+name = "PicnicPlace on Discord"
+
 [project.markdown_extensions]
 abbr = {}
 admonition = {}

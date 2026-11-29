@@ -14,6 +14,8 @@ built-in simulator, and a fake Marlin firmware exercises the real driver.
   [CONTRIBUTING.md](https://github.com/mfarver/picnicplace/blob/main/CONTRIBUTING.md) on
   GitHub.
 - Using the logo? See the [brand assets](brand/README.md).
+- Ask questions, or say what you're working on, on the
+  [PicnicPlace Discord](https://discord.gg/t3hbxJZkPN).
 
 ## The stack
 

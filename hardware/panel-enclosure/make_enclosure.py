@@ -85,6 +85,10 @@ M3_SINK_D = 6.4
 """The countersinks for the covers' M3 flat-head screws (90 degrees, ISO 10642 or DIN 7991:
 a 6.0 mm head), so the heads sit just under the surface."""
 CORNER_R = 4.0
+RIDGE = (2.0, 5.0, 0.3)
+"""The ridge on each back cover's inside that fits just inside its box's walls and holds
+them from flexing (PETG walls flexed along the long sides): its thickness, its height,
+and its clearance to the walls. It stops short of the corner bosses."""
 
 # The E-stop: TE ALCOSWITCH 2416049-1 (PBES22, illuminated), from TE's datasheet and model.
 ESTOP_HOLE = 22.5
@@ -113,7 +117,8 @@ POWER_HOLE = 10.0
 """Out of the pod's back: the cable from the E-stop's power pole to the machine's 24 V."""
 USB_C_SLOT = (9.4, 3.8)
 """The USB-C panel-mount connector's opening, its ends round: a USB-C receptacle's shell
-(8.94 x 3.26 mm) with clearance. MEASURE: the connector's nose."""
+(8.94 x 3.26 mm) with clearance. Checked: it fits FdcLixuvol's USB-C 3.2 panel-mount
+extension (Amazon B0GRVZ62VR) well."""
 USB_C_SCREWS = 17.0
 """Between the connector's two M3 flat-head screws, either side of its opening."""
 
@@ -160,6 +165,33 @@ def countersinks(z: float, points: list[tuple[float, float]]) -> cq.Workplane:
         hole = cq.Solid.makeCylinder(M3_CLEAR / 2, BACK + 0.2, cq.Vector(x, y, z - 0.1))
         out = out.add(cone).add(hole)
     return out
+
+
+def ridge(z: float, cy: float, h: float) -> cq.Workplane:
+    """A cover's ridge, standing from its inside face at Z = z into the box (+Z), for a
+    box SHELL_W across and h high centered at Y = cy, with corner bosses at CORNER_INSET."""
+    t, height, clear = RIDGE
+    w, hh = SHELL_W - 2 * (WALL + clear), h - 2 * (WALL + clear)
+    ring = (
+        cq.Workplane("XY")
+        .workplane(offset=z)
+        .center(0, cy)
+        .rect(w, hh)
+        .rect(w - 2 * t, hh - 2 * t)
+        .extrude(height)
+        .faces(">Z")
+        .edges()
+        .chamfer(0.6)
+    )
+    x, y = SHELL_W / 2 - CORNER_INSET, h / 2 - CORNER_INSET
+    bosses = (
+        cq.Workplane("XY")
+        .workplane(offset=z)
+        .pushPoints([(-x, cy - y), (x, cy - y), (-x, cy + y), (x, cy + y)])
+        .circle(SCREW_BOSS_D / 2 + 0.6)
+        .extrude(height)
+    )
+    return ring.cut(bosses)
 
 
 def corner_points(inset: float) -> list[tuple[float, float]]:
@@ -251,7 +283,8 @@ def shell() -> cq.Workplane:
 
 def back() -> cq.Workplane:
     """The shell's back cover. Four posts reach the ends of the board's standoffs, and M3
-    screws through them hold the board, pressing its glass against the shell's lip."""
+    screws through them hold the board, pressing its glass against the shell's lip. A ridge
+    fits inside the shell's walls."""
     plate = (
         cq.Workplane("XY")
         .workplane(offset=-SHELL_D)
@@ -268,7 +301,7 @@ def back() -> cq.Workplane:
         .circle(3.5)
         .extrude(SHELL_D - standoff_end)
     )
-    plate = plate.union(posts)
+    plate = plate.union(posts).union(ridge(-SHELL_D, 0, SHELL_H))
     points = FRAME_MOUNTS + corner_points(CORNER_INSET)
     screws = (
         cq.Workplane("XY")
@@ -348,7 +381,8 @@ def pod() -> cq.Workplane:
 def pod_back() -> cq.Workplane:
     """The pod's back cover, on the pod's back edge and screwed into its corner bosses: a
     USB-C panel-mount connector, held by two M3 flat-head screws, and a hole for the cable
-    from the E-stop's power pole. Leaning back, the panel stands on its bottom edge."""
+    from the E-stop's power pole. A ridge fits inside the pod's walls. Leaning back, the
+    panel stands on its bottom edge."""
     cy = pod_center_y()
     plate = (
         cq.Workplane("XY")
@@ -358,6 +392,7 @@ def pod_back() -> cq.Workplane:
         .extrude(-BACK)
         .edges("|Z")
         .fillet(CORNER_R)
+        .union(ridge(-POD_DEPTH, cy, POD_H))
     )
     ux = -SHELL_W / 4 - 6  # the USB-C connector, left of the power cable
     points = [*pod_corner_points(), (ux - USB_C_SCREWS / 2, cy), (ux + USB_C_SCREWS / 2, cy)]

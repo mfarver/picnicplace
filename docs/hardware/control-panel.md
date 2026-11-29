@@ -275,7 +275,7 @@ the Studio. The panel cannot do anything the API cannot.
   pole is logged and kept, not yet shown.
 - **Not yet:** `job`, `request` and `answer` (the task list and the operator's questions),
   Start, Take control, and dimming when idle.
-- **The enclosure:** designed (below), not yet printed.
+- **The enclosure:** designed (below) and printed, with a [bill of materials](#bill-of-materials).
 
 ## The enclosure
 
@@ -312,13 +312,17 @@ run it again rather than editing the models.
   straight down into the board, and the sensing pole's wires to the board's header. Both
   cables, USB and the power pole's to the machine's 24 V, leave through the pod's back
   cover. The USB cable ends in a USB-C panel-mount connector on the cover, in a 9.4 ×
-  3.8 mm slot (a USB-C receptacle with clearance: check it against the connector's nose)
-  between two M3 flat-head screws 17 mm apart; the power cable goes through a 10 mm hole.
+  3.8 mm slot (a USB-C receptacle with clearance; it fits the extension in the bill of
+  materials well) between two M3 flat-head screws 17 mm apart; the power cable goes
+  through a 10 mm hole.
 - **Parts:** shell, back cover, pod, pod back and bracket, each within a 220 mm cube (a
   Flashforge Adventurer 5M Pro). The shell and pod screw together with two M3 screws into
   inserts; the bracket takes two more. The pod's back cover lies on the pod's back edge,
   held by four M3 flat-head screws into heat-set inserts in bosses in the pod's corners,
   which reach 10 mm in from the back and stay 10 mm clear of the switch's contact blocks.
+  Printed in PETG, the boxes' long sides flexed, so each back cover has a ridge on its
+  inside, 2 mm thick and 5 mm tall, that fits 0.3 mm inside its box's walls all round
+  (stopping short of the corner bosses) and holds them straight.
 - **Test fit:** give the script the makers' STEP models (not kept in the repository) and
   it reports any part that overlaps them, writes the whole fit as glTF
   (`out/panel-fit.glb`), and writes the enclosure and switch in Waveshare's coordinates
@@ -335,6 +339,40 @@ run it again rather than editing the models.
 - **Measured:** the rail's height above the table (`RAIL_HEIGHT`, 130 mm to the T-slot),
   which places the bracket's M5 holes. Check it on your machine before printing the
   bracket.
+
+## Bill of materials
+
+For one panel as built on a LumenPnP v4, with the enclosure above. The links are where
+the first one's parts came from; any part to the same spec will do.
+
+| Qty | Part | For |
+|---|---|---|
+| 1 | Waveshare ESP32-S3-Touch-LCD-7B, with its four 8 mm M3 standoffs | The screen and the panel's computer |
+| 1 | 22 mm latching E-stop, two poles, at most 45.7 mm behind the panel (see below) | The emergency stop |
+| 1 | USB-C 3.2 male-to-female panel-mount extension, 0.3 m, its flange threaded M3 17 mm apart, with its two flat-head screws: FdcLixuvol, [Amazon B0GRVZ62VR](https://www.amazon.com/dp/B0GRVZ62VR) (sold in twos) | From the board's native USB-C port to the pod's back cover |
+| 1 | USB-C cable to the computer running the core | The link to the core, and the panel's power |
+| 12 | M3 heat-set inserts for a 4.0 mm hole, up to 6 mm long | Four in the shell's corners, two in its bottom (the pod), two in its left side (the bracket), four in the pod's corners |
+| 4 | M3 × 20 flat head (90°, ISO 10642 or DIN 7991) | The back cover to the board's standoffs |
+| 8 | M3 × 8 flat head | The back cover to the shell's corners (4); the pod back to the pod's corners (4) |
+| 2 | M3 × 8 socket or button head | The pod up into the shell's bottom |
+| 2 | M3 × 10 socket or button head | The bracket to the shell's left side |
+| 2 | M5 × 10 socket or button head, and two M5 T-nuts for 2020 extrusion (6 mm slot) | The bracket to the machine's lower right rail |
+| 1 | 4.7 kΩ resistor | Pull-up from GPIO6 to 3.3 V, at the header |
+| | Hookup wire to the GPIO header (3.3 V, GND, GPIO6), and a two-conductor cable rated for the machine's 24 V supply | The E-stop's sensing and power poles |
+| | Printed parts: `panel-shell`, `panel-back`, `panel-pod`, `panel-pod-back`, `panel-bracket` (STL files from the script) | The enclosure |
+
+**The E-stop.** The enclosure was drawn around a TE ALCOSWITCH 2416049-1 (PBES22): its
+22.5 mm hole and anti-rotation notch, its 45.7 mm behind the panel, and TE's model for the
+test fit. The wiring above wants both of its poles normally closed: one in the machine's
+24 V, the other from GPIO6 to GND, so that a press or a broken wire stops the machine and
+reads as pressed. The first panel was built with a MARSTEK 22 mm E-stop instead (10 A,
+aluminum, IP65, [Amazon B0BZTPQ1CJ](https://www.amazon.com/dp/B0BZTPQ1CJ)), which has
+one normally closed and one normally open contact. Wire its normally closed contact in the
+machine's 24 V: that is the pole that must open. Its normally open contact can only sense
+the other way round, closing GPIO6 to GND when pressed, which the panel's firmware does not
+yet read (it takes GPIO6 high as pressed), and a broken wire there reads as released.
+Choose an E-stop with two normally closed contacts (2NC), or one whose contact blocks can
+be changed to two NC blocks, for the wiring as drawn.
 
 ## Other displays
 

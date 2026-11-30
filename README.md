@@ -16,16 +16,17 @@ The reference hardware is the **Opulo LumenPnP v4.1**.
 
 ## Status
 
-Early development, working end to end in the built-in simulator: manual control, visual
-homing, the parts library, Photon feeders, strips and trays on the bed, single
-placements, and whole jobs from KiCad boards and KiKit panels (board fiducials, a planner
-and dry run, pause, step, and refills), with picks kept centered by the top or the bottom
-camera, a flight recorder for sending real camera frames to developers, and a setup wizard
-that calibrates the machine. On a real LumenPnP v4.1, homing, visual homing, jogging, the
-cameras, the vacuum sensors, and calibrating a feeder rail work; measuring the nozzles is
-under way, and it cannot assemble a board on a real machine yet. There is nothing to
-download: run it from source. Start with the [specification](docs/SPEC.md), or visit
-**[picnicplace.org](https://picnicplace.org)**. For questions and talk, join the
+Assembling real boards, still early. Working end to end in the built-in simulator: manual
+control, visual homing, the parts library, Photon feeders, strips and trays on the bed,
+single placements, and whole jobs from KiCad boards and KiKit panels (board fiducials, a
+planner and dry run, pause, step, and refills), with picks kept centered by the top or the
+bottom camera, a flight recorder for sending real camera frames to developers, and a setup
+wizard that calibrates the machine. On a real LumenPnP v4.1, homing, visual homing,
+jogging, the cameras, the vacuum sensors, calibration with the setup wizard, Photon
+feeders, and whole jobs work: on 23 November 2026 it placed all 179 machine parts of a
+real board, at 165 parts per hour while working. Only one machine has run it so far. There
+is nothing to download: run it from source. Start with the [specification](docs/SPEC.md),
+or visit **[picnicplace.org](https://picnicplace.org)**. For questions and talk, join the
 [PicnicPlace Discord](https://discord.gg/t3hbxJZkPN).
 
 ## Find your way around

@@ -3,8 +3,8 @@
 !!! warning "Tested on one real machine so far"
 
     These steps have been run against the fake firmware and one real LumenPnP v4.1
-    (homing, jogging, and board fiducials), and will be refined as more machines are
-    brought up. The LumenPnP has no E-stop: keep a hand on its controller's power
+    (homing, the setup wizard's calibration, feeders, and whole boards), and will be
+    refined as more machines are brought up. The LumenPnP has no E-stop: keep a hand on its controller's power
     throughout (see [Stopping the machine](#stopping-the-machine-and-homing-safely)).
     STOP in the Studio waits for the current move to finish on its stock firmware.
 

@@ -29,7 +29,8 @@ headless core runs the machine, and every interface connects to it over a docume
     download: run it from source. In the simulator it places whole panels. On a real
     LumenPnP v4.1, homing, visual homing, jogging, the cameras, the vacuum sensors, and
     calibrating a feeder rail work; measuring the nozzles is under way. Follow along on
-    [GitHub](https://github.com/mfarver/picnicplace).
+    [GitHub](https://github.com/mfarver/picnicplace), or talk about it on
+    [Discord](https://discord.gg/t3hbxJZkPN).
 
 ## A look at the Studio
 
@@ -167,7 +168,8 @@ assumptions. See the [LumenPnP notes](hardware/lumenpnp-v4.md).
 PicnicPlace is written in Python (the core) and TypeScript with React (the Studio), on
 Linux first, with macOS supported for development. Start with
 [Contributing](contributing.md), and open an issue or a discussion on
-[GitHub](https://github.com/mfarver/picnicplace).
+[GitHub](https://github.com/mfarver/picnicplace). For questions and talk, join the
+[PicnicPlace Discord](https://discord.gg/t3hbxJZkPN).
 
 <small>LumenPnP and Opulo are trademarks of Opulo. PicnicPlace is an independent project
 and is not affiliated with or endorsed by Opulo.</small>

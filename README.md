@@ -25,7 +25,8 @@ that calibrates the machine. On a real LumenPnP v4.1, homing, visual homing, jog
 cameras, the vacuum sensors, and calibrating a feeder rail work; measuring the nozzles is
 under way, and it cannot assemble a board on a real machine yet. There is nothing to
 download: run it from source. Start with the [specification](docs/SPEC.md), or visit
-**[picnicplace.org](https://picnicplace.org)**.
+**[picnicplace.org](https://picnicplace.org)**. For questions and talk, join the
+[PicnicPlace Discord](https://discord.gg/t3hbxJZkPN).
 
 ## Find your way around
 

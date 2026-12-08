@@ -95,6 +95,13 @@ class MachineState(WireModel):
     speed_scale: float = Field(
         description="Moves run at no more than this fraction of full speed (bring-up mode)."
     )
+    axis_speed_scale: dict[str, float] = Field(
+        default_factory=dict[str, float],
+        description=(
+            "The fraction of full speed each axis runs at no more than: speed_scale, or the "
+            "axis's own from the config."
+        ),
+    )
     warnings: list[str] = Field(
         description="Problems worth showing the operator, such as a firmware mismatch."
     )

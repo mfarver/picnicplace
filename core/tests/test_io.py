@@ -301,6 +301,39 @@ def test_speed_scale_caps_moves(monkeypatch: pytest.MonkeyPatch) -> None:
     assert speeds == [125, 25, 25, 50]
 
 
+def test_axis_speed_scale_caps_each_axis(monkeypatch: pytest.MonkeyPatch) -> None:
+    from picnicplace.machine.simulator import SimulatorDriver
+
+    speeds: list[float | None] = []
+    original = SimulatorDriver.move_to
+
+    async def recording(self: SimulatorDriver, target: dict[str, float], speed: float | None):
+        speeds.append(speed)
+        await original(self, target, speed)
+
+    monkeypatch.setattr(SimulatorDriver, "move_to", recording)
+    config = fast_config(machine={"speed_scale": 0.9, "axis_speed_scale": {"Z": 0.7}})
+    with TestClient(create_app(config)) as client, connect(client) as s:
+        state = s.state()
+        assert state["speed_scale"] == 0.9
+        assert state["axis_speed_scale"]["X"] == 0.9
+        assert state["axis_speed_scale"]["Z"] == 0.7
+        s.home()
+        s.move(X=100, Y=100)  # test machine: X and Y max 500 mm/s
+        s.wait(s.post("/api/v1/machine/jog", {"axis": "Z", "distance": -2}))  # Z max 100
+        s.move(X=10)
+    # X and Y at 90% of 500; Z at 70% of 100; the last move first raises Z (N1 was below
+    # safe Z) at Z's 70, then moves X at its 450.
+    assert speeds == [450, 70, 70, 450]
+
+
+def test_axis_speed_scale_is_checked() -> None:
+    with pytest.raises(ValueError, match="has only X, Y, Z, A, B"):
+        fast_config(machine={"axis_speed_scale": {"W": 0.5}})
+    with pytest.raises(ValueError, match="out of range"):
+        fast_config(machine={"axis_speed_scale": {"Z": 1.5}})
+
+
 def test_jog_from_outside_the_soft_limits(tmp_path: Path) -> None:
     """Like a LumenPnP's Y, which homes at 0 below its 44.45 mm minimum."""
     text = TEST_PROFILE.read_text().replace(

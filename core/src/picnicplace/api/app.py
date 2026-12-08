@@ -104,6 +104,7 @@ def create_app(
         presence,
         operations,
         speed_scale=config.machine.speed_scale,
+        axis_speed_scale=config.machine.axis_speed_scale,
         recorder=recorder,
     )
     lease = LeaseManager(bus, presence)

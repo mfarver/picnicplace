@@ -467,6 +467,21 @@ When every page of the wizard is done, the banner goes and moves run at full spe
 config file sets `speed_scale` under `[machine]`, remove it (or set it to 1.0) and
 restart the core.
 
+Full speed is each axis's maximum from the machine profile. To run below it for good,
+set `speed_scale` to the fraction you want, and give any axis its own with
+`axis_speed_scale`:
+
+```toml
+[machine]
+speed_scale = 0.9               # X, Y and rotation at 90%
+axis_speed_scale = { Z = 0.7 }  # Z at 70%
+```
+
+A move runs no faster than the slowest of its axes allows. The last 2 mm of every
+nozzle's descent runs at 10 mm/s whatever these say. In a test on a LumenPnP v4.1 (8 December
+2026), 0.7 picked 0603s cleanly and cut a pick-and-look cycle from 13.9 to 11.7 seconds;
+at full speed one 0603 came up tilted and the next was knocked loose on the tape.
+
 ## 10. What the first real board taught
 
 The first real board run on a LumenPnP (20 November 2026, 248 parts, 170 placed by the

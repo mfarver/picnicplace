@@ -4383,6 +4383,13 @@ export interface components {
             /** Axes */
             axes: string[];
             /**
+             * Axis Speed Scale
+             * @description The fraction of full speed each axis runs at no more than: speed_scale, or the axis's own from the config.
+             */
+            axis_speed_scale: {
+                [key: string]: number;
+            };
+            /**
              * Busy
              * @description A motion operation is in progress.
              */

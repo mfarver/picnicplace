@@ -580,7 +580,9 @@ started it). Anything the config file or the command line sets wins, and the wiz
 it as set there. The core never edits the config file.
 
 The config holds how the machine is run (serial port, cameras, speed, preferences), not
-what it is, and the core never writes it.
+what it is, and the core never writes it. Speed is a fraction of each axis's profile
+maximum: `speed_scale` for every axis, and `axis_speed_scale` for any axis that should
+differ (Z slower than X and Y, say). A move is capped by the slowest of its axes.
 
 ### 7.2 Drivers
 

@@ -269,7 +269,10 @@ class SimulatorDriver(MotionDriver):
             self._notify()
             if frac >= 1.0:
                 return
-            await self._sleep_interruptible(TICK_S)
+            # A tick at most, and no longer than the move has left: a 0.1 mm step down
+            # at 100 times real time takes a tenth of a millisecond, not a whole tick.
+            left = t0 + duration - loop.time()
+            await self._sleep_interruptible(min(TICK_S, max(0.0, left)))
 
     async def stop(self) -> None:
         self._stop.set()

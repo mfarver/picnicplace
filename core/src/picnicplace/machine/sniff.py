@@ -28,7 +28,9 @@ SNIFF_STEP_MM = 0.1
 SNIFF_WAIT_S = 0.3
 """How long each step waits for the vacuum to seal (in a simulator running faster than
 real time, less, down to ``MIN_WAIT_S``)."""
-MIN_WAIT_S = 0.1
+MIN_WAIT_S = 0.01
+"""Long enough for a simulator's vacuum to answer a seal: at 100 times real time it
+reaches its reading in one update, a turn of the event loop."""
 CLEAR_WAIT_S = 2.0
 """How long the vacuum is given to settle open before the first step (an N045's took
 0.6 s, and settling is judged over a further ``VACUUM_STEADY_S``)."""

@@ -715,6 +715,11 @@ class MachineService:
             work = warned
         return self._start_operation(kind, work)
 
+    async def _settle(self, camera: Camera) -> None:
+        """Wait out the camera's settle time (in a simulator running faster than real
+        time, that much less)."""
+        await asyncio.sleep(camera.settle_s / self._driver.time_scale)
+
     async def frame(
         self, camera_id: str, settle: bool = True, light: LightColor | None = None
     ) -> Frame:
@@ -728,7 +733,7 @@ class MachineService:
             raise VisionError("the cameras are not available")
         if settle:
             await self._light_for(camera, light)
-            await asyncio.sleep(camera.settle_s)
+            await self._settle(camera)
         frame = await self._grab(camera_id, time.time(), FRAME_WAIT_S)
         if frame is None:
             raise VisionError(f"the {camera.label.lower()} sent no frame")
@@ -874,7 +879,8 @@ class MachineService:
                     "vacuum", nozzle=nozzle.id, expect=expect, held=held, reading=value
                 )
                 return held
-            await asyncio.sleep(0.03)
+            # No later than the deadline: a short wait is not stretched to a whole poll.
+            await asyncio.sleep(min(0.03, max(0.0, deadline - loop.time())))
 
     async def holds_after_lift(
         self, nozzle: Nozzle, most_s: float, level: float | None = None
@@ -1035,7 +1041,7 @@ class MachineService:
         if self._grab is None:
             raise VisionError("the cameras are not available")
         await self._light_for(camera)
-        await asyncio.sleep(camera.settle_s)
+        await self._settle(camera)
         frame = await self._grab(camera.id, time.time(), FRAME_WAIT_S)
         if frame is None:
             raise VisionError(f"the {camera.label.lower()} sent no frame")
@@ -1074,7 +1080,7 @@ class MachineService:
         if self._grab is None:
             raise VisionError("the cameras are not available")
         await self._light_for(camera)
-        await asyncio.sleep(camera.settle_s)
+        await self._settle(camera)
         frame = await self._grab(camera.id, time.time(), FRAME_WAIT_S)
         if frame is None:
             raise VisionError(f"the {camera.label.lower()} sent no frame")
@@ -1128,7 +1134,7 @@ class MachineService:
         if self._grab is None:
             raise VisionError("the cameras are not available")
         await self._light_for(camera)
-        await asyncio.sleep(camera.settle_s)
+        await self._settle(camera)
         frame = await self._grab(camera.id, time.time(), FRAME_WAIT_S)
         if frame is None:
             raise VisionError(f"the {camera.label.lower()} sent no frame")
@@ -1427,7 +1433,7 @@ class MachineService:
         """Find the fiducial in a fresh frame: its center in pixels, and the frame size."""
         assert self._grab is not None
         await self._light_for(camera)
-        await asyncio.sleep(camera.settle_s)
+        await self._settle(camera)
         frame = await self._grab(camera.id, time.time(), FRAME_WAIT_S)
         if frame is None:
             raise VisionError(f"the {camera.label.lower()} sent no frame")

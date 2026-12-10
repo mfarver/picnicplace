@@ -101,6 +101,11 @@ PART_OFF_MAX_S = 2.0
 """...and once it has settled, up to this long (an N045's took 0.6 s to rise in open air):
 the first readings, before the pump has pulled anything, say no part whatever is there."""
 VACUUM_TIMEOUT_S = 1.0
+DISCARD_TRIES = 2
+"""How many times a discard lets go of a part before asking the operator: on a real
+LumenPnP an 0603 stayed on an N045 tip through three discards, unnoticed."""
+DISCARD_ABOVE_MM = 2.0
+"""With the discard bin's height known, the part is let go this far above it."""
 PART_SNIFF_ABOVE_MM = 1.5
 """Sniffing for a part's top starts this far above the setup's height for it..."""
 PART_SNIFF_BELOW_MM = 0.5
@@ -565,14 +570,36 @@ class PlacementService:
         return bin_
 
     async def discard(self, nozzle: Nozzle) -> str:
-        """Drop whatever ``nozzle`` holds in the discard bin."""
+        """Drop whatever ``nozzle`` holds in the discard bin, and check it let go. Given
+        the bin's height (its location's ``z``), the part goes down to just above it
+        first. A part still on the tip is let go once more; if it is still there, it is
+        left known to be held, for the operator to take off."""
         bin_ = self._discard_location()
         self._drop_check(nozzle.id)
         await self._machine.move_nozzle_over(nozzle, bin_.position.x, bin_.position.y)
-        await self._machine.suction(nozzle, False)
-        await asyncio.sleep(PLACE_DWELL_S)
-        self._loads.pop(nozzle.id, None)
-        return f"{nozzle.id}: dropped its part in the {bin_.label.lower()}."
+        if bin_.z is not None:
+            load = self._loads.get(nozzle.id)
+            library = self._library()
+            part = (
+                library.find_part(load.part_id)
+                if library is not None and load is not None and load.part_id
+                else None
+            )
+            height = part.height if part is not None and part.height is not None else 0.0
+            await self._machine.lower_nozzle(nozzle, bin_.z + height + DISCARD_ABOVE_MM)
+        bin_name = bin_.label.lower()
+        scale = self._machine.driver.time_scale
+        for attempt in range(DISCARD_TRIES):
+            await self._machine.suction(nozzle, False)
+            await self._machine.settled_vacuum(nozzle, PLACE_DWELL_S / scale, RELEASE_MAX_S / scale)
+            if not await self._part_still_on(nozzle):
+                self._loads.pop(nozzle.id, None)
+                again = " It let go on the second try." if attempt else ""
+                return f"{nozzle.id}: dropped its part in the {bin_name}.{again}"
+        raise PlacementError(
+            f"the part is still on {nozzle.id} after {DISCARD_TRIES} tries at dropping it "
+            f"in the {bin_name}: take it off the tip by hand and click Part removed"
+        )
 
     # --- Steps ---------------------------------------------------------------------------
 
@@ -954,6 +981,22 @@ class PlacementService:
                 "slot, and reseat it to restart it"
             )
         raise MispickError(error)
+
+    async def _part_still_on(self, nozzle: Nozzle) -> bool:
+        """The part-off check, after letting go: with suction on again, in the air, the
+        nozzle must read open, judged once the vacuum has settled. Suction is left off.
+        False for a nozzle with no vacuum sensor (nothing to tell by)."""
+        scale = self._machine.driver.time_scale
+        await self._machine.suction(nozzle, True)
+        reading = await self._machine.settled_vacuum(
+            nozzle, PUMP_START_S / scale, PART_OFF_MAX_S / scale
+        )
+        still = self._machine.reads_held(nozzle, reading)
+        self._machine.recorder.event(
+            "vacuum", nozzle=nozzle.id, expect=False, held=still, reading=reading
+        )
+        await self._machine.suction(nozzle, False)
+        return still
 
     def _drop_check(self, nozzle_id: str) -> None:
         """Stop a running pick check: the part is dropped or taken off anyway."""
@@ -1792,18 +1835,7 @@ class PlacementService:
         await self._machine.settled_vacuum(nozzle, PLACE_DWELL_S / scale, RELEASE_MAX_S / scale)
         await self._machine.raise_nozzles()
         self._loads.pop(nozzle.id, None)
-        # Part-off check: with suction on again in the air, the nozzle must be open, judged
-        # once the vacuum has settled.
-        await self._machine.suction(nozzle, True)
-        reading = await self._machine.settled_vacuum(
-            nozzle, PUMP_START_S / scale, PART_OFF_MAX_S / scale
-        )
-        still = self._machine.reads_held(nozzle, reading)
-        self._machine.recorder.event(
-            "vacuum", nozzle=nozzle.id, expect=False, held=still, reading=reading
-        )
-        await self._machine.suction(nozzle, False)
-        if still:
+        if await self._part_still_on(nozzle):
             self._loads[nozzle.id] = load
             raise PlacementError(
                 f"the part is still on {nozzle.id} after placing it; check the place height"

@@ -593,6 +593,85 @@ def test_a_part_still_on_the_nozzle_after_placing_is_caught() -> None:
         assert [load["nozzle"] for load in loads] == ["N1"]
 
 
+def _with_bin(sticks: int, z: float | None = None) -> Any:
+    """A LumenPnP v4.1 with a discard bin, whose N1 keeps its next ``sticks`` parts when
+    its suction goes off."""
+    bin_: dict[str, Any] = {
+        "id": "discard",
+        "label": "Discard",
+        "kind": "discard",
+        "position": {"x": 150.0, "y": 110.0},
+    }
+    if z is not None:
+        bin_["z"] = z
+    return fast_config(
+        machine={
+            "profile": "lumenpnp-v4.1",
+            "locations": [bin_],
+            "sim_sticks_on_release": {"N1": sticks},
+        },
+        presence={"heartbeat_timeout_s": 300.0},
+    )
+
+
+def _pick_and_discard(client: TestClient, s: Session) -> dict[str, Any]:
+    set_up(client, s, slots=("3",))
+    pick = {"slot_id": "3", "nozzle_id": "N1", "feed": False, "pick_correction": "off"}
+    ok(s.wait(s.post("/api/v1/placement/pick", pick)))
+    return s.wait(s.post("/api/v1/placement/discard", {"nozzle_id": "N1"}))
+
+
+def test_a_part_that_sticks_on_discard_is_let_go_again() -> None:
+    """On a real LumenPnP an 0603 stayed on an N045 tip through three discards, each said
+    to be done. A discard checks the part left, as a placement does, and lets go again."""
+    with TestClient(create_app(_with_bin(sticks=1))) as client, connect(client) as s:
+        op = ok(_pick_and_discard(client, s))
+        assert op["message"] == "N1: dropped its part in the discard. It let go on the second try."
+        assert client.get("/api/v1/placement").json()["loads"] == []
+        sim = feeders(client).sim_parts
+        assert sim is not None and "N1" not in sim.held
+
+
+def test_a_part_that_will_not_leave_on_discard_is_left_for_the_operator() -> None:
+    with TestClient(create_app(_with_bin(sticks=2))) as client, connect(client) as s:
+        op = _pick_and_discard(client, s)
+        assert op["status"] == "failed", op
+        assert op["error"] == (
+            "the part is still on N1 after 2 tries at dropping it in the discard: take it "
+            "off the tip by hand and click Part removed"
+        )
+        # Still known to be held: a pick on N1 is refused until it is taken off.
+        loads = client.get("/api/v1/placement").json()["loads"]
+        assert [load["nozzle"] for load in loads] == ["N1"]
+        pick = {"slot_id": "3", "nozzle_id": "N1", "feed": False, "pick_correction": "off"}
+        r = s.post("/api/v1/placement/pick", pick)
+        assert r.status_code == 409 and "already holds a part" in r.json()["detail"]
+        ok(s.wait(s.post("/api/v1/placement/release", {"nozzle_id": "N1"})))
+        assert client.get("/api/v1/placement").json()["loads"] == []
+
+
+@pytest.mark.parametrize("z", [None, -20.0])
+def test_a_discard_bin_with_a_height_is_dropped_into_from_just_above(z: float | None) -> None:
+    """With no height for the bin, a part is let go from travel height; given one, the
+    nozzle takes the part down to just above the bin first (its bottom 2 mm above)."""
+    with TestClient(create_app(_with_bin(sticks=0, z=z))) as client, connect(client) as s:
+        machine = client.app.state.ctx.machine  # type: ignore[attr-defined]
+        lowered: list[float] = []
+        lower = machine.lower_nozzle
+
+        async def recording(nozzle: Any, height: float, *args: Any, **kwargs: Any) -> Any:
+            lowered.append(height)
+            return await lower(nozzle, height, *args, **kwargs)
+
+        set_up(client, s, slots=("3",))
+        pick = {"slot_id": "3", "nozzle_id": "N1", "feed": False, "pick_correction": "off"}
+        ok(s.wait(s.post("/api/v1/placement/pick", pick)))
+        machine.lower_nozzle = recording
+        ok(s.wait(s.post("/api/v1/placement/discard", {"nozzle_id": "N1"})))
+        # RC0805-1K is 0.5 mm high.
+        assert lowered == ([] if z is None else [pytest.approx(-20.0 + 0.5 + 2.0)])
+
+
 def test_a_part_is_looked_at_again_after_its_turn_over_the_camera() -> None:
     """The reel's parts sit 12 degrees turned in their tape, and the left nozzle's tip is
     bent 0.5 mm off its axis, not yet measured. The bottom camera finds the part turned;

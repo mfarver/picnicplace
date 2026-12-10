@@ -4352,6 +4352,14 @@
             "title": "Axes",
             "type": "array"
           },
+          "axis_speed_scale": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "The fraction of full speed each axis runs at no more than: speed_scale, or the axis's own from the config.",
+            "title": "Axis Speed Scale",
+            "type": "object"
+          },
           "busy": {
             "description": "A motion operation is in progress.",
             "title": "Busy",
@@ -4494,6 +4502,7 @@
           "outputs",
           "lights",
           "speed_scale",
+          "axis_speed_scale",
           "warnings",
           "z_safe",
           "request"

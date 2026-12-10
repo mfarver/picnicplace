@@ -165,9 +165,11 @@ class MachineService:
         operations: OperationManager,
         *,
         speed_scale: float = 1.0,
+        axis_speed_scale: Mapping[str, float] | None = None,
         recorder: FlightRecorder | None = None,
     ) -> None:
         self._speed_scale = speed_scale
+        self._axis_speed_scale = dict(axis_speed_scale or {})
         self.limits: Callable[[str], Limit] | None = None
         """Set by the setup wizard: whether a task of a kind may start now, and what to
         warn of if it may."""
@@ -307,6 +309,7 @@ class MachineService:
             lights=dict(self._driver.light_colors),
             z_safe=self.z_safe,
             speed_scale=self.speed_scale,
+            axis_speed_scale={axis: self.axis_scale(axis) for axis in self._driver.axes},
             warnings=list(self._driver.warnings),
             request=self._request,
         )
@@ -662,14 +665,23 @@ class MachineService:
     def speed_scale(self) -> float:
         """The fraction of full speed moves are capped at: the config's, and no more than
         a quarter until the setup wizard is finished."""
+        return self._capped(self._speed_scale)
+
+    def axis_scale(self, axis: str) -> float:
+        """The fraction of full speed ``axis`` is capped at: its own from the config's
+        axis_speed_scale, or speed_scale, and no more than a quarter until the setup
+        wizard is finished."""
+        return self._capped(self._axis_speed_scale.get(axis, self._speed_scale))
+
+    def _capped(self, scale: float) -> float:
         if self.limited is None:
-            return self._speed_scale
+            return scale
         now = time.monotonic()
         at, limited = self._limited_cache
         if now - at > LIMITED_CACHE_S:
             limited = self.limited()
             self._limited_cache = (now, limited)
-        return min(self._speed_scale, LIMITED_SPEED) if limited else self._speed_scale
+        return min(scale, LIMITED_SPEED) if limited else scale
 
     async def home_now(self) -> str | None:
         """Home, within a task."""
@@ -1279,11 +1291,12 @@ class MachineService:
             await self._driver.move_to(step, self._limit_speed(step, speed))
 
     def _limit_speed(self, step: Mapping[str, float], speed: float | None) -> float | None:
-        """Apply the speed scale: no faster than that fraction of the slowest moving axis."""
-        scale = self.speed_scale
-        if scale >= 1:
+        """Apply the speed scales: no faster than the slowest moving axis allows, each at
+        its own fraction of its maximum speed."""
+        scales = {a: self.axis_scale(a) for a in step}
+        if all(scale >= 1 for scale in scales.values()):
             return speed
-        cap = min(self._axes[a].max_speed for a in step) * scale
+        cap = min(self._axes[a].max_speed * scale for a, scale in scales.items())
         return cap if speed is None else min(speed, cap)
 
     async def _home(self) -> str | None:

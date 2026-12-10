@@ -517,6 +517,14 @@ class MachineConfig(_Section):
             "when bringing up a new machine. Homing speed is set by the firmware."
         ),
     )
+    axis_speed_scale: dict[str, float] = Field(
+        default_factory=dict[str, float],
+        description=(
+            "The fraction of full speed for each axis named here, in place of speed_scale: "
+            "{ Z = 0.7 } runs Z at 70% and the other axes at speed_scale. A move is capped "
+            "by the slowest of its axes."
+        ),
+    )
 
     _profile: MachineProfile | None = PrivateAttr(default=None)
     _data: dict[str, Any] = PrivateAttr(default_factory=dict[str, Any])
@@ -532,6 +540,18 @@ class MachineConfig(_Section):
             ]
         self._data = data
         self._profile = MachineProfile.model_validate(data)
+        axes = [axis.name for axis in self._profile.axes]
+        for axis, scale in self.axis_speed_scale.items():
+            if axis not in axes:
+                raise ValueError(
+                    f"machine.axis_speed_scale names axis {axis!r}, but machine profile "
+                    f"{self.profile!r} has only {', '.join(axes)}"
+                )
+            if not 0 < scale <= 1:
+                raise ValueError(
+                    f"machine.axis_speed_scale: {axis} = {scale:g} is out of range; give a "
+                    "fraction of full speed, more than 0 and at most 1"
+                )
         if self.driver in ("marlin", "fake-marlin"):
             if self._profile.marlin is None:
                 raise ValueError(f"machine profile {self.profile!r} has no [marlin] settings")

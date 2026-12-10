@@ -844,6 +844,59 @@ def test_without_a_discard_location_the_operator_takes_the_part_off(lumen: TestC
         assert check_landed(lumen, lumen.get("/api/v1/run").json()) == 4
 
 
+def test_a_part_stuck_on_its_nozzle_at_the_discard_pauses_the_run() -> None:
+    """Bottom vision cannot find R1's part, and it will not leave the tip in the discard
+    bin, twice: the run parks the head and pauses with the part held, for the operator to
+    take off. After Part removed, resuming picks R1 again. (On a real LumenPnP a part
+    stayed on the tip through three discards, each said to be done.)"""
+    config = fast_config(
+        machine={
+            "profile": "lumenpnp-v4.1",
+            "locations": [
+                {
+                    "id": "discard",
+                    "label": "Discard",
+                    "kind": "discard",
+                    "position": {"x": 150.0, "y": 110.0},
+                }
+            ],
+            "sim_sticks_on_release": {"N1": 2},
+        },
+        presence={"heartbeat_timeout_s": 300.0},
+    )
+    with TestClient(create_app(config)) as client, connect(client) as s:
+        set_up(client, s)
+        recorder = client.app.state.ctx.machine.recorder  # type: ignore[attr-defined]
+        vision = recorder.vision
+        blind = {"on": True}
+
+        async def blind_for_now(name: str, *args: Any, **kwargs: Any) -> Any:
+            if name in ("find_part", "fit_pads") and blind["on"]:
+                return None
+            return await vision(name, *args, **kwargs)
+
+        recorder.vision = blind_for_now
+        placement = client.app.state.ctx.placement  # type: ignore[attr-defined]
+        placement._may_train = lambda part_id: False  # type: ignore[method-assign]
+        op = s.wait(s.post("/api/v1/run/start", {"job_id": "demo", "skip_blocked": True}))
+        blind["on"] = False
+        assert op["status"] == "failed", op
+        assert (
+            "the part is still on N1 after 2 tries at dropping it in the discard: take it "
+            "off the tip by hand and click Part removed"
+        ) in op["error"], op["error"]
+        assert "The head moved to the back" in op["error"]
+        run = client.get("/api/v1/run").json()
+        assert run["status"] == "paused" and "N1" in run["held"]
+        item = run["plan"]["items"][run["held"]["N1"]]
+        assert item["discards"] == 1 and item["status"] == "pending"
+
+        ok(s.wait(s.post("/api/v1/placement/release", {"nozzle_id": "N1"})))
+        op = ok(s.wait(s.post("/api/v1/run/resume")))
+        assert op["message"].startswith("finished: 4 placed"), op["message"]
+        assert check_landed(client, client.get("/api/v1/run").json()) == 4
+
+
 def test_a_part_training_cannot_see_is_skipped_not_picked_again() -> None:
     """A new IC is trained on its first pick; when training finds no way of seeing it and
     no other look does either, the part is discarded and its placements skipped (each

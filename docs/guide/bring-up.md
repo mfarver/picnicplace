@@ -219,7 +219,12 @@ On the setup wizard's third stop:
 
 - [ ] Jog the top camera over the middle of the discard tray (or wherever rejected parts
       should go) and click **Set discard here**. A run drops a part the bottom camera
-      cannot find there, then tries that placement again.
+      cannot find there, checks with the vacuum that it let go, then tries that
+      placement again. A part that clings to the tip is let go once more; if it is still
+      there, the run pauses: take it off and click **Part removed**. Parts let go from
+      travel height can cling; to have them taken down to just above the tray first,
+      give the location the height of the tray's rim as `z` (in the config's
+      `[[machine.locations]]`, or the local profile).
 - [ ] Jog it to a spot out of your way where the head can wait, and click **Set park
       here**. A run that needs you (a strip or tray to refill, a part to take off a
       nozzle) moves the head there first.
@@ -421,8 +426,8 @@ effect at once. The reset button next to one forgets it.
       them. Check them, then **Resume**. A jammed feeder or a failed pick pauses the run
       once the parts already on the other nozzles are placed; fix it and resume, or skip
       that placement. A part the bottom camera cannot find goes to the discard location;
-      without one, the run pauses: take the part off the nozzle, click **Part removed**,
-      and resume to pick it again.
+      without one, or if the part will not leave the tip there, the run pauses: take the
+      part off the nozzle, click **Part removed**, and resume to pick it again.
 - [ ] A pause that asks you to do something (a problem, or **Pause**) moves the head out
       of the way first, as for a refill below, and so does the end of a run, finished or
       stopped, for the board to come off. Why it paused shows in a red panel at the

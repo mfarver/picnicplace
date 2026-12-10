@@ -36,8 +36,9 @@ consecutive picks come from the same tape.
 
 **Problems.** A pick that comes up empty is tried again, feeding the next part, up to
 ``PICK_ATTEMPTS`` times. A part bottom vision cannot find goes to the discard bin, and
-its placement is tried again later; with no discard location, the run parks the head and
-pauses for the operator to take the part off and say so (Part removed). A feeder
+its placement is tried again later; with no discard location, or a part that stays on the
+tip there, the run parks the head and pauses for the operator to take the part off and say
+so (Part removed). A feeder
 problem on one nozzle's pick (nothing picked after the tries, a pocket or strip it cannot
 use) lets the other nozzles pick, places every part held, and then pauses for it. Anything
 else pauses the run at once, with the parts already picked left on their nozzles: fix the
@@ -107,7 +108,7 @@ from picnicplace.machine.errors import (
 from picnicplace.machine.profile import MachineProfile, Point, Rect
 from picnicplace.machine.service import MachineService
 from picnicplace.machine.sniff import floor_message, sniff
-from picnicplace.placement import MispickError, PlacementService
+from picnicplace.placement import MispickError, PlacementError, PlacementService
 from picnicplace.schemas import Operation, WireModel
 from picnicplace.storage import write_atomic
 from picnicplace.vision.placed import (
@@ -1988,7 +1989,14 @@ class JobRunner:
                         "placement. Set a discard location (Calibration panel, Machine "
                         "workspace), and the run will do this itself."
                     ) from e
-                await self._placement.discard(nozzle)
+                try:
+                    await self._placement.discard(nozzle)
+                except PlacementError as stuck:
+                    # Still on the tip: parked out of the way, for the operator to take
+                    # off (Part removed); then the placement is picked again.
+                    item.discards += 1
+                    item.note = f"bottom vision failed ({e}), and {stuck}"
+                    raise RunError(f"{item.ref}: {stuck}") from stuck
                 del run.held[nozzle_id]
                 del batch[nozzle_id]
                 item.discards += 1

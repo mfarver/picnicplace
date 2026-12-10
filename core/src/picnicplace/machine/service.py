@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import logging
 import math
+import statistics
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -50,6 +51,7 @@ from picnicplace.machine.errors import (
     SafeZFaultError,
     StoppedError,
     UnknownOutputError,
+    VacuumFaultError,
     VisionError,
     ZNotSafeError,
 )
@@ -131,6 +133,17 @@ or more of the sensor's updates) mean the part is held. A part dropped on the wa
 shows them weakening toward the open reading; one held seals harder for a while (on a
 real LumenPnP the reading crept stronger for half a second after each pick, so waiting
 for it to stop changing took 0.76 s after the lift, where 0.25 s tells)."""
+VACUUM_REST_MAX_S = 1.0
+"""Homing's vacuum check: how long the reading with the pump off may take to settle..."""
+VACUUM_PUMP_START_S = 0.2
+"""...no sooner than this after the pump starts, the open reading..."""
+VACUUM_OPEN_MAX_S = 2.0
+"""...settled within this (an N045's took 0.6 s to rise in open air)."""
+VACUUM_MIN_RISE = 0.05
+"""The open reading must be at least this fraction of the sensor's range from the
+reading at rest: a LumenPnP's N045 rises about half of it, and a hung sensor not at all."""
+OPEN_READINGS = 5
+"""The threshold follows the median of a nozzle's latest this many open readings."""
 
 
 def _open_px(min_diameter_px: float) -> int:
@@ -153,6 +166,11 @@ class RoundMark:
 LIMITED_CACHE_S = 1.0
 """How long whether the machine is limited (to a quarter of full speed) is taken as
 known, so every move does not work it out again."""
+
+
+def _counts(value: float) -> str:
+    """A vacuum reading for a message: large raw counts with thousands separators."""
+    return f"{value:,.0f}" if abs(value) >= 1000 else f"{value:g}"
 
 
 class MachineService:
@@ -187,6 +205,11 @@ class MachineService:
         """Which tip is fitted on each nozzle."""
         self.on_tip_changed: list[Callable[[str, str | None], None]] = []
         """Called with a nozzle's ID and its new tip whenever the tip said changes."""
+        self._open_now: dict[str, list[float]] = {}
+        """Each nozzle's latest vacuum readings open in air with suction on (homing, and
+        each part-off check), newest last: its threshold follows them."""
+        self.vacuum_fault: str | None = None
+        """Why the vacuum cannot be trusted, as homing last found; None if it can."""
         self.after_tip_change: Callable[[list[str], list[str]], Awaitable[str]] | None = None
         """Run at the end of a tip change by hand, with the nozzles whose tip was said, and
         those given a new tip; what it returns is added to the operation's message."""
@@ -307,7 +330,10 @@ class MachineService:
             lights=dict(self._driver.light_colors),
             z_safe=self.z_safe,
             speed_scale=self.speed_scale,
-            warnings=list(self._driver.warnings),
+            warnings=[
+                *self._driver.warnings,
+                *([f"Vacuum: {self.vacuum_fault}."] if self.vacuum_fault else []),
+            ],
             request=self._request,
         )
 
@@ -839,11 +865,33 @@ class MachineService:
 
     def vacuum_threshold(self, nozzle: Nozzle) -> float | None:
         """The reading at or past which the nozzle holds a part: its measured threshold
-        (calibration line 9), else its sensor's."""
+        (calibration line 9), moved by as much as its open reading has moved since (as
+        homing and the part-off checks find it now), else its sensor's."""
         if nozzle.vacuum is not None:
-            return nozzle.vacuum.threshold
+            open_now = self.open_vacuum(nozzle)
+            drift = 0.0 if open_now is None else open_now - nozzle.vacuum.open
+            return nozzle.vacuum.threshold + drift
         sensor = self._inputs.get(nozzle.vacuum_input or "")
         return sensor.threshold if sensor is not None else None
+
+    def open_vacuum(self, nozzle: Nozzle) -> float | None:
+        """The nozzle's open reading now: the median of its latest ones, if any."""
+        readings = self._open_now.get(nozzle.id)
+        return statistics.median(readings) if readings else None
+
+    def note_open_vacuum(self, nozzle: Nozzle, reading: float | None) -> None:
+        """A reading open in air with suction on (a part-off check that found the tip
+        clear): the threshold follows the latest few."""
+        if reading is None:
+            return
+        readings = self._open_now.setdefault(nozzle.id, [])
+        readings.append(reading)
+        del readings[:-OPEN_READINGS]
+
+    def check_vacuum(self) -> None:
+        """Raise if homing found the vacuum cannot be trusted."""
+        if self.vacuum_fault is not None:
+            raise VacuumFaultError(self.vacuum_fault)
 
     def reads_held(self, nozzle: Nozzle, value: float | None, level: float | None = None) -> bool:
         """Whether a reading is at or past ``level`` (default: the nozzle's threshold),
@@ -1305,7 +1353,64 @@ class MachineService:
         if self._profile.visual_homing:
             message = await self._visual_home()
         self._homed = True
+        vacuum = await self._measure_vacuum()
+        if vacuum:
+            message = f"{message} {vacuum}" if message else vacuum
         return message
+
+    async def _measure_vacuum(self) -> str:
+        """With the nozzles up and clear after homing, each one's vacuum with its pump
+        off and on: the open reading its threshold follows from now on, and a check that
+        the vacuum can be trusted. Readings that do not move when the pump starts mean
+        the sensors are not answering (a LumenPnP's I2C bus hung, and every reading
+        stayed at its last value) or the pump does not run; an open tip that reads held
+        has something on it (judged once its levels are calibrated). Either way, picks
+        wait for a home that finds it working."""
+        faults: list[str] = []
+        found: list[str] = []
+        scale = self._driver.time_scale
+        for nozzle in self._profile.nozzles:
+            sensor = self.vacuum_sensor(nozzle)
+            if sensor is None or sensor.range is None or nozzle.pump_output is None:
+                continue
+            if self._driver.outputs.get(nozzle.pump_output):
+                continue  # holding a part: its pump stays on
+            await self.suction(nozzle, False)
+            rest = await self.settled_vacuum(nozzle, 0.0, VACUUM_REST_MAX_S / scale)
+            await self.suction(nozzle, True)
+            try:
+                opened = await self.settled_vacuum(
+                    nozzle, VACUUM_PUMP_START_S / scale, VACUUM_OPEN_MAX_S / scale
+                )
+            finally:
+                await self.suction(nozzle, False)
+            self.recorder.event("vacuum.home", nozzle=nozzle.id, rest=rest, open=opened)
+            if rest is None or opened is None:
+                faults.append(f"{nozzle.label}'s vacuum sensor gave no reading")
+            elif abs(sensor.range.fraction(opened) - sensor.range.fraction(rest)) < VACUUM_MIN_RISE:
+                faults.append(
+                    f"{nozzle.label}'s vacuum reads {_counts(opened)} with its pump on and "
+                    f"off: the vacuum sensors are not answering (power the controller off "
+                    "and on), or its pump does not run"
+                )
+            elif nozzle.vacuum is not None and self.reads_held(
+                nozzle, opened, nozzle.vacuum.threshold
+            ):
+                # Judged against its own measured threshold only: before calibration a
+                # leaky tip can read past the sensor's, and the touch-down says so.
+                faults.append(
+                    f"{nozzle.label} reads {_counts(opened)} with its pump on, as if it "
+                    "held something: take whatever is on its tip off (or clean a blocked "
+                    "tip)"
+                )
+            else:
+                self._open_now[nozzle.id] = [opened]
+                found.append(f"{nozzle.id} {_counts(opened)}")
+        if faults:
+            self.vacuum_fault = "; ".join(faults) + ". Then home again"
+            return f"Vacuum: {self.vacuum_fault}."
+        self.vacuum_fault = None
+        return f"Vacuum open: {', '.join(found)}." if found else ""
 
     async def _check_home_from_safe_z(self) -> None:
         """Refuse homing while a safe-Z sensor says a nozzle is low, unless the machine
@@ -1377,6 +1482,7 @@ class MachineService:
         self._driver.tip_fitted(nozzle.id, tip_id)
         nozzle.tip = tip_id
         if changed:
+            self._open_now.pop(nozzle.id, None)  # a new tip pulls differently
             for listener in self.on_tip_changed:
                 listener(nozzle.id, tip_id)
         self.apply_calibration()

@@ -404,6 +404,13 @@ class MachineConfig(_Section):
             "placing finds it still there."
         ),
     )
+    sim_vacuum_frozen: float | None = Field(
+        default=None,
+        description=(
+            "Simulator only: every vacuum sensor reads this, whatever the pumps do, as a "
+            "LumenPnP's did when its I2C bus hung. Homing's vacuum check finds it."
+        ),
+    )
     sim_datum_height_error: float = Field(
         default=0.0,
         description=(

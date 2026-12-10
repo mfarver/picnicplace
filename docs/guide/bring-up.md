@@ -35,6 +35,21 @@ with stock firmware; other machines need their own machine profile.
   nozzles; anywhere else, the left nozzle would hit the bed. The core homes only with the
   profile's whole home commands (`G28`), never Z alone. If you send G-code by hand, never
   send `G28 Z` away from X/Y home.
+- **Homing checks the vacuum.** After homing, with the nozzles up and clear, each nozzle's
+  vacuum is read with its pump off and then on (about a second each), and the home's
+  message ends with each one's open reading. Two problems stop picks until a later home
+  finds the vacuum working:
+  - **The readings do not move when the pump starts.** The vacuum sensors are not
+    answering, or the pump does not run. On a real LumenPnP the sensors' I2C bus hung:
+    every reading stayed where it was (both nozzles at -1,966,080, pumps on or off), and
+    a power cycle of the controller cleared it. Power it off and on, then home again.
+  - **An open nozzle reads as holding something**, once its vacuum levels are
+    calibrated. Take off whatever is on its tip, or clean a blocked tip, then home again.
+
+  The open reading moves from day to day (the stock firmware reads only the sensor's top
+  byte, so the weather and a warm pump move it in whole steps of 65,536); each nozzle's
+  threshold moves with it, as measured at homing and by the part-off check after each
+  placement.
 
 ## 1. Start the core and open the wizard
 

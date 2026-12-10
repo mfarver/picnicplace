@@ -82,6 +82,7 @@ async def sniff(
     lowest = (axis.min if nozzle.z_sign == 1 else -axis.max) - nozzle.z_offset
     floor = max(expected - below, lowest)
     start = expected + above
+    machine.check_vacuum()
     wait = max(MIN_WAIT_S, SNIFF_WAIT_S / machine.driver.time_scale)
     await machine.move_nozzle_over(nozzle, at.x, at.y, angle)
     await machine.suction(nozzle, True)

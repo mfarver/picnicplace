@@ -59,7 +59,8 @@ def test_home_then_move(client: TestClient) -> None:
         )
         s.home()
 
-        r = s.post("/api/v1/machine/move", {"position": {"X": 100, "Y": 50}})
+        # Slow (1 s at the simulator's 100x), so the home below meets it still moving.
+        r = s.post("/api/v1/machine/move", {"position": {"X": 100, "Y": 50}, "speed": 1})
         assert r.status_code == 202
         op_id = r.json()["id"]
         assert s.post("/api/v1/machine/home").json()["code"] == "busy"

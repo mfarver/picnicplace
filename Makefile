@@ -18,7 +18,7 @@ api:  ## Regenerate the OpenAPI document and the Studio's TypeScript types
 	cd studio && npm run gen:api
 
 check:  ## Run every linter, type checker, and test suite (what CI runs)
-	cd core && uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest
+	cd core && uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest -n auto
 	cd studio && npm run lint && npm run typecheck && npm test && npm run build
 
 test: check

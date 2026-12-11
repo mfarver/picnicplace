@@ -670,8 +670,9 @@ correction. Implementations:
     feeder's fiducial board sits a little differently: another feeder put in the slot
     does not use it. A feeder may also put its pocket off from where its fiducial says;
     teaching its pick location over the pocket keeps that as the feeder's own offset from
-    its fiducial, by its ID, and every fix after keeps it. Picks with no correction
-    ("off") skip this.
+    its fiducial, by its ID, and every fix after keeps it. A version 2 Photon feeder (a
+    window over its tape) has no fiducial: its pick location, taught over a pocket for the
+    feeder in the slot, is used as taught. Picks with no correction ("off") skip this.
   - The **auto** pick correction finds the pocket from the sprocket holes on that first
     pick (and while nothing is learned of a feeder), then keeps picks centered with the
     bottom camera. It goes back to the top camera for the next pick after an empty pick

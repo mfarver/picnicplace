@@ -267,6 +267,12 @@ effect at once. The reset button next to one forgets it.
       from it, shown under its pick location. The offset stays with the feeder (its ID),
       wherever it is put, and is kept when its fiducial is found again, as every run does.
       Black tape on a black feeder may need a longer exposure to see.
+- [ ] **Version 2 Photon feeders** (with a window over the tape) have no fiducial, so
+      **Calibrate** cannot find them. Teach each one's pick location over a pocket near
+      the middle of the window, not the last one before the edge the tape leaves by,
+      where a part may catch on its way up. The taught location belongs to the feeder in
+      the slot: a run picks there without looking for a fiducial, and **Calibrate** keeps
+      it. Move the feeder to another slot and teach it again.
 - [ ] Feed a few times, then **Find pocket**. It finds the sprocket holes and centers the
       camera on the next part's pocket. In paper tape, with the part's footprint body in
       the library, it also says whether the pocket holds a part, and sees parts lying

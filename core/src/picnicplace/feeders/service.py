@@ -340,6 +340,8 @@ class FeederService:
         """Simulated feeders: how far each slot's pockets really sit from where its feeder's
         fiducial puts them (mm along the feed, across toward the sprocket holes), by slot
         ID: a feeder built a little differently, or one tooth off."""
+        self.sim_no_fiducials: set[str] = set()
+        """Simulated feeders with no fiducial (a version 2 Photon feeder), by slot ID."""
         self.sim_empty_pockets: dict[str, int] = {}
         """Simulated feeders: how many empty pockets (a reel's leader) still come to each
         slot's pick location, by slot ID, the one there now first."""
@@ -421,6 +423,17 @@ class FeederService:
             shift = rotate(offset, slot.rotation)
             pick = Point(x=pick.x + shift.x, y=pick.y + shift.y)
         return pick
+
+    def taught_for_feeder(self, slot: Slot) -> bool:
+        """Whether the slot's pick location was taught by eye for the feeder in it now: a
+        version 2 Photon feeder has no fiducial, so that is where its picks go."""
+        cal = self.calibration(slot)
+        return (
+            cal is not None
+            and cal.basis == "taught"
+            and cal.feeder is not None
+            and cal.feeder == self._found.get(slot.id)
+        )
 
     def _pick_offset(self, slot: Slot, cal: SlotCalibration | None) -> Point | None:
         """The feeder's own pick offset, where its slot is calibrated from its fiducial."""
@@ -827,17 +840,30 @@ class FeederService:
 
         async def work() -> str:
             done: list[str] = []
+            kept: list[str] = []
             failed: list[str] = []
             for slot in targets:
                 try:
                     await self.locate_feeder(slot)
                 except FeederError:
-                    failed.append(slot.label)
+                    if self.taught_for_feeder(slot):
+                        self._errors.pop(slot.id, None)
+                        kept.append(slot.label)
+                    else:
+                        failed.append(slot.label)
                     continue
                 done.append(slot.label)
             message = f"Calibrated {len(done)} slot{'' if len(done) == 1 else 's'}."
+            if kept:
+                message += (
+                    f" No fiducial at {', '.join(kept)}: kept the pick location taught for "
+                    "its feeder."
+                )
             if failed:
-                message += f" No fiducial found at: {', '.join(failed)}."
+                message += (
+                    f" No fiducial found at: {', '.join(failed)}. A version 2 Photon feeder "
+                    "has none: teach its pick location over the pocket."
+                )
             return message
 
         return self._machine.start_task("feeder_calibrate", work)
@@ -869,7 +895,8 @@ class FeederService:
             raise FeederError(
                 f"{slot.label}: its feeder's fiducial was not found near "
                 f"({guess.x:.1f}, {guess.y:.1f}). Check that the feeder is seated, then "
-                "calibrate its slot (or teach its pick location) and resume."
+                "calibrate its slot and resume. A version 2 Photon feeder (with a window over "
+                "the tape) has no fiducial: teach its pick location over the pocket."
             )
         self._errors.pop(slot.id, None)
         pick = Point(x=found.x - turned.x, y=found.y - turned.y)
@@ -2150,9 +2177,11 @@ class FeederService:
                     top=bank.pick_height + self.sim_part_height_error + self._sim_rail_rise(slot)
                     if bank.pick_height is not None
                     else None,
-                    fiducial=(pick.x + fid.x, pick.y + fid.y),
+                    fiducial=None
+                    if slot.id in self.sim_no_fiducials
+                    else (pick.x + fid.x, pick.y + fid.y),
                     fiducial_diameter=bank.fiducial_diameter or 1.0,
-                    fiducial_marks=marks,
+                    fiducial_marks=() if slot.id in self.sim_no_fiducials else marks,
                     feeder_ahead=bank.pick_to_front,
                     feeder_center=(PHOTON_ACROSS[0] + PHOTON_ACROSS[1]) / 2 + line,
                     window=(

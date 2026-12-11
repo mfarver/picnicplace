@@ -380,6 +380,63 @@ def test_teach_measure_fiducial_and_calibrate(lumen: TestClient) -> None:
             ), slot_id
 
 
+def test_a_feeders_own_pick_offset_is_kept(lumen: TestClient) -> None:
+    """A feeder whose pockets sit off from where its fiducial puts them (on a real
+    LumenPnP, two feeders 1.6 mm along): its pick location, taught over its pocket, is
+    kept with it when its fiducial is found again, as every run does; and one taught
+    before its fiducial is found is kept too."""
+    service(lumen).sim_pocket_offsets["2"] = (1.6, 0.2)
+    with connect(lumen) as s:
+        s.home()
+        succeeded(s.wait(s.post("/api/v1/feeders/scan")))
+
+        def pocket() -> Point:
+            state = slot_state(s, "2")
+            off = rotate(Point(x=1.6, y=0.2), state["slot"]["rotation"])
+            pick = true_pick(state)
+            return Point(x=pick.x + off.x, y=pick.y + off.y)
+
+        def pick_at() -> tuple[float, float]:
+            state = slot_state(s, "2")
+            return state["pick"]["x"], state["pick"]["y"]
+
+        def calibrate() -> None:
+            succeeded(s.wait(s.post("/api/v1/feeders/calibrate", {"slot_ids": ["2"]})))
+
+        # The fiducial alone puts the pick location where the feeder's design says.
+        calibrate()
+        fiducial = true_pick(slot_state(s, "2"))
+        assert pick_at() == pytest.approx((fiducial.x, fiducial.y), abs=0.05)
+
+        # Taught over the pocket: the feeder's own offset.
+        want = pocket()
+        succeeded(s.move(X=want.x, Y=want.y))
+        assert s.put("/api/v1/feeders/slots/2/pick", {}).status_code == 200
+        state = slot_state(s, "2")
+        assert state["calibration"]["basis"] == "fiducial"
+        offset = state["pick_offset"]
+        assert (offset["x"], offset["y"]) == pytest.approx((1.6, 0.2), abs=0.05)
+        assert pick_at() == pytest.approx((want.x, want.y), abs=0.05)
+
+        # Finding the fiducial again keeps it.
+        calibrate()
+        assert pick_at() == pytest.approx((want.x, want.y), abs=0.05)
+
+        # Forgotten, then taught before the fiducial is found: kept as the offset.
+        assert s.client.delete("/api/v1/feeders/slots/2/pick").status_code == 200
+        assert slot_state(s, "2")["pick_offset"] is None
+        succeeded(s.move(X=want.x, Y=want.y))
+        s.put("/api/v1/feeders/slots/2/pick", {})
+        assert slot_state(s, "2")["calibration"]["basis"] == "taught"
+        calibrate()
+        state = slot_state(s, "2")
+        assert state["calibration"]["basis"] == "fiducial"
+        assert (state["pick_offset"]["x"], state["pick_offset"]["y"]) == pytest.approx(
+            (1.6, 0.2), abs=0.05
+        )
+        assert pick_at() == pytest.approx((want.x, want.y), abs=0.05)
+
+
 def wider_pocket(slot: dict[str, Any], line: float) -> Point:
     """Where the simulator really put the pockets of tape whose pocket line is ``line``:
     the feeder is where an 8 mm one would be, and its pockets lie farther from the holes."""

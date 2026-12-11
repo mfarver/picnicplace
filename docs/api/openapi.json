@@ -8040,6 +8040,16 @@
           "pick": {
             "$ref": "#/components/schemas/Point"
           },
+          "pick_offset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pocket": {
             "anyOf": [
               {
@@ -8070,6 +8080,7 @@
           "pick",
           "calibration",
           "learned",
+          "pick_offset",
           "feeder",
           "error",
           "pocket",

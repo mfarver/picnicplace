@@ -258,6 +258,15 @@ effect at once. The reset button next to one forgets it.
       each slot's pick location. This is optional before a run: a run finds each
       feeder's fiducial on its first pick anyway. A correction belongs to the feeder it
       was found from; put another feeder in the slot and it is found again.
+- [ ] **Feeders whose pockets sit off.** Some feeders put the pocket somewhere other than
+      where their fiducial says: on a real LumenPnP two feeders sat 1.6 mm along the feed,
+      so a pick found its pocket that far off every time, and the windowed Photon feeders,
+      which hide the sprocket holes, can't be found by **Find pocket** at all. Feed until a
+      part is in the pick pocket, center the camera over it, and click **Pick is here**.
+      On a slot calibrated from its feeder's fiducial, that teaches the feeder's own offset
+      from it, shown under its pick location. The offset stays with the feeder (its ID),
+      wherever it is put, and is kept when its fiducial is found again, as every run does.
+      Black tape on a black feeder may need a longer exposure to see.
 - [ ] Feed a few times, then **Find pocket**. It finds the sprocket holes and centers the
       camera on the next part's pocket. In paper tape, with the part's footprint body in
       the library, it also says whether the pocket holds a part, and sees parts lying

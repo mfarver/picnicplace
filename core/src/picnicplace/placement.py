@@ -647,6 +647,7 @@ class PlacementService:
         ``defer``: leave the vacuum check after the lift running while the head travels
         on; aligning or placing the part, or ``confirm_pick``, waits for it, and raises
         ``MispickError`` if the nozzle came up empty."""
+        self._machine.check_vacuum()
         if self._feeders.is_fixed(slot_id):
             return await self._pick_fixed(slot_id, nozzle, correction, first, defer)
         slot = self._feeders.slot(slot_id)
@@ -1026,6 +1027,8 @@ class PlacementService:
             "vacuum", nozzle=nozzle.id, expect=False, held=still, reading=reading
         )
         await self._machine.suction(nozzle, False)
+        if not still:
+            self._machine.note_open_vacuum(nozzle, reading)
         return still
 
     def _drop_check(self, nozzle_id: str) -> None:

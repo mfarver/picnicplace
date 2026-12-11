@@ -132,3 +132,11 @@ class NotSupportedError(MachineError):
     """The machine or its driver cannot do this."""
 
     code = "not_supported"
+
+
+class VacuumFaultError(MachineError):
+    """The vacuum cannot be trusted: its sensors do not answer, or a nozzle reads as
+    holding something with nothing to hold. Picks and touches wait for a home that
+    measures it working."""
+
+    code = "vacuum_fault"

@@ -133,6 +133,9 @@ class SimulatorDriver(MotionDriver):
         self.sticks_on_release: dict[str, int] = {}
         """How many of its next parts each nozzle keeps when its suction goes off, by ID,
         as a part stuck to a tip would; it lets go the time after."""
+        self.vacuum_frozen: float | None = None
+        """Every vacuum sensor reads this, whatever the pumps do, as a real LumenPnP's
+        did when its I2C bus hung (each read returned the last byte it had)."""
         self._stuck: set[str] = set()
         """Nozzles holding a disc they cannot lift, by ID: the tip's height as it sealed."""
         self.surface_at: Callable[[float, float], float | None] | None = None
@@ -189,7 +192,9 @@ class SimulatorDriver(MotionDriver):
     def inputs(self) -> Mapping[str, bool | float]:
         values: dict[str, bool | float] = {}
         for i in self._profile.inputs:
-            if i.id in self._vacuum:
+            if i.id in self._vacuum and self.vacuum_frozen is not None:
+                values[i.id] = self.vacuum_frozen
+            elif i.id in self._vacuum:
                 # Raw-count sensors read in whole numbers; small-range ones keep 2 places.
                 span = abs(i.range.max - i.range.min) if i.range else 1.0
                 values[i.id] = round(self._vacuum[i.id], 0 if span >= 1000 else 2)

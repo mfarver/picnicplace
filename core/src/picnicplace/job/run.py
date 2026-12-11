@@ -1277,6 +1277,7 @@ class JobRunner:
             )
         if not any(i.status == "pending" for i in plan.items):
             raise RunError("the job has nothing to place")
+        self._machine.check_vacuum()
         held = [load.nozzle for load in self._placement.state().loads]
         if held:
             raise RunError(
@@ -1367,6 +1368,7 @@ class JobRunner:
         run = self._need_run()
         if run.status != "paused":
             raise RunError(f"the run is {run.status}, not paused")
+        self._machine.check_vacuum()
         if self._job is None:
             # Read back after a restart: the job comes from its revision again.
             try:

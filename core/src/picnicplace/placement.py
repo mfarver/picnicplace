@@ -153,6 +153,18 @@ HALF_TURN_BETTER = 0.5
 angle are taken only if they lie this much closer to their metal (a fraction of the
 other way's residual)."""
 
+SHAKES = 3
+"""Before letting go of a discarded part the second time, the nozzle jerks down and back
+up this many times at full speed, then turns a quarter turn and back: a part held on by
+static or residue, not vacuum, stayed on a real LumenPnP's N045 through every release,
+and fell off when the nozzle was tapped (2026-12-11)."""
+
+SHAKE_MM = 1.0
+"""How far each shake goes down."""
+
+SHAKE_TURN = 90.0
+"""How far the shake turns the nozzle, in degrees."""
+
 
 class PlacementError(MachineError):
     code = "placement_failed"
@@ -572,8 +584,9 @@ class PlacementService:
     async def discard(self, nozzle: Nozzle) -> str:
         """Drop whatever ``nozzle`` holds in the discard bin, and check it let go. Given
         the bin's height (its location's ``z``), the part goes down to just above it
-        first. A part still on the tip is let go once more; if it is still there, it is
-        left known to be held, for the operator to take off."""
+        first. A part still on the tip is let go once more, and the nozzle shaken; if it is
+        still there, it is left known to be held, for the operator to take off. The nozzles
+        end up at travel height either way."""
         bin_ = self._discard_location()
         self._drop_check(nozzle.id)
         await self._machine.move_nozzle_over(nozzle, bin_.position.x, bin_.position.y)
@@ -592,14 +605,31 @@ class PlacementService:
         for attempt in range(DISCARD_TRIES):
             await self._machine.suction(nozzle, False)
             await self._machine.settled_vacuum(nozzle, PLACE_DWELL_S / scale, RELEASE_MAX_S / scale)
+            if attempt:
+                await self._shake(nozzle)
             if not await self._part_still_on(nozzle):
                 self._loads.pop(nozzle.id, None)
-                again = " It let go on the second try." if attempt else ""
+                await self._machine.raise_nozzles()
+                again = " It let go once shaken." if attempt else ""
                 return f"{nozzle.id}: dropped its part in the {bin_name}.{again}"
+        # Up out of the bin, where the part is easy to reach.
+        await self._machine.raise_nozzles()
         raise PlacementError(
             f"the part is still on {nozzle.id} after {DISCARD_TRIES} tries at dropping it "
             f"in the {bin_name}: take it off the tip by hand and click Part removed"
         )
+
+    async def _shake(self, nozzle: Nozzle) -> None:
+        """Jerk the nozzle down and back up ``SHAKES`` times, then turn it a quarter turn
+        and back, all at full speed: to shake off a part that clings without vacuum."""
+        position = self._machine.driver.position
+        z, turn = position[nozzle.z_axis], position[nozzle.rotation_axis]
+        down = z - nozzle.z_sign * SHAKE_MM
+        for _ in range(SHAKES):
+            await self._machine.move_axes({nozzle.z_axis: down})
+            await self._machine.move_axes({nozzle.z_axis: z})
+        await self._machine.move_axes({nozzle.rotation_axis: turn + SHAKE_TURN})
+        await self._machine.move_axes({nozzle.rotation_axis: turn})
 
     # --- Steps ---------------------------------------------------------------------------
 

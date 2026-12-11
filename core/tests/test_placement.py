@@ -626,20 +626,22 @@ def test_a_part_that_sticks_on_discard_is_let_go_again() -> None:
     to be done. A discard checks the part left, as a placement does, and lets go again."""
     with TestClient(create_app(_with_bin(sticks=1))) as client, connect(client) as s:
         op = ok(_pick_and_discard(client, s))
-        assert op["message"] == "N1: dropped its part in the discard. It let go on the second try."
+        assert op["message"] == "N1: dropped its part in the discard. It let go once shaken."
         assert client.get("/api/v1/placement").json()["loads"] == []
         sim = feeders(client).sim_parts
         assert sim is not None and "N1" not in sim.held
 
 
 def test_a_part_that_will_not_leave_on_discard_is_left_for_the_operator() -> None:
-    with TestClient(create_app(_with_bin(sticks=2))) as client, connect(client) as s:
+    """Taken down into the bin first, and raised out of it before asking for help."""
+    with TestClient(create_app(_with_bin(sticks=2, z=-20.0))) as client, connect(client) as s:
         op = _pick_and_discard(client, s)
         assert op["status"] == "failed", op
         assert op["error"] == (
             "the part is still on N1 after 2 tries at dropping it in the discard: take it "
             "off the tip by hand and click Part removed"
         )
+        assert s.state()["position"]["Z"] == pytest.approx(0.0, abs=0.01)
         # Still known to be held: a pick on N1 is refused until it is taken off.
         loads = client.get("/api/v1/placement").json()["loads"]
         assert [load["nozzle"] for load in loads] == ["N1"]

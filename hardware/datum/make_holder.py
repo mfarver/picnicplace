@@ -59,9 +59,10 @@ PIN_L = 10.0
 PIN_GRIP = 6.0
 """How deep the holder grips each pin. The pin's foot rests on the hole's floor, so its top
 stands PIN_L - PIN_GRIP - PCB_T = 2.4 mm above a 1.6 mm board's top."""
-PIN_GRIP_D = 2.9
-"""MEASURE: the printed pin hole, which most printers make a little small. Size it with
-the coupon."""
+PIN_GRIP_D = 3.1
+"""The printed pin hole, which most printers make a little small. 3.1 mm took a 3 mm pin
+with some effort in black PETG; smaller holes would not. Other printers and materials may
+differ: size it with the coupon."""
 VENT_D = 1.2
 """A hole from each pin hole's floor through the bottom, so pressing a pin in does not
 trap air, and a pin can be pushed out from below."""
@@ -86,7 +87,7 @@ WING_NUT_THREAD = 5.0
 """How far an M3 wing nut's thread reaches, plus a turn or two to spare, below the plate."""
 
 # The coupon.
-COUPON_SIZES = [2.8, 2.9, 3.0, 3.1]
+COUPON_SIZES = [2.9, 3.0, 3.1, 3.2]
 COUPON_PITCH = 9.0
 
 

@@ -67,8 +67,10 @@ LumenPnP board holders, or later vacuum standoffs, support the other sides.
     the hole's floor; a 10 mm pin then stands 2.4 mm above a 1.6 mm board's top. A small
     vent under each pin lets the air out as it goes in, and lets a pin be pushed out from
     below. Printers make small holes a little small, so print the coupon first
-    (`make_holder.py` writes it with the holder): it has the pin hole at 2.8, 2.9, 3.0 and
-    3.1 mm, and the one a pin presses into firmly is the size for the holder.
+    (`make_holder.py` writes it with the holder): it has the pin hole at 2.9, 3.0, 3.1 and
+    3.2 mm, and the one a pin presses into firmly is the size for the holder. In black
+    PETG, 3.1 mm took a pin with some effort and smaller holes would not, so the holder
+    uses 3.1 mm.
   - Its top is level with the LumenPnP board holders: 8.4 mm above the staging plate,
     the seat height of every LumenPnP board support and board mount in Opulo's published
     CAD and v4.1 STLs. The board and the datum PCB
@@ -140,7 +142,6 @@ available under the same licence.
 
 ## Open questions
 
-- The holder's pin hole: 2.9 mm until a coupon is printed and tried.
 - The exact hole layout of v4.2's metal staging plates.
 - Where the datum goes on the plates. The two plates are about 240 mm deep. A Letter
   board (216 mm) plus the 30 mm leg needs about 250 mm, and the bottom camera and the

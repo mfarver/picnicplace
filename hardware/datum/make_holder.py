@@ -11,8 +11,9 @@ checked on a real machine. The design is described in docs/hardware/picnicplace-
 The holder sits on the staging plate under the datum PCB. Its top carries the PCB and,
 on a 10 mm ledge inside the L, the edges of the board being placed, level with the
 LumenPnP's board holders. It grips the four locating pins, holds the PCB with four M3
-screws into heat-set inserts, and screws to the staging plate with three M3 screws,
-counterbored in the ledge.
+screws into heat-set inserts, and fastens to the staging plate with three M3 screws,
+counterbored in the ledge, through the plate's clearance holes into wing nuts underneath
+(as the LumenPnP v4.1 board holders do).
 
 Print it flat on its bottom. Before the holder, print the coupon: it has the pin hole in
 four sizes, and the one a pin presses into firmly, by hand or with a gentle tap, is the
@@ -43,8 +44,9 @@ PCB_SCREWS = [(-26.0, -26.0), (-26.0, 41.0), (91.0, -26.0), (116.0, -26.0)]
 
 # The holder.
 TOP = 8.4
-"""MEASURE: the LumenPnP board holders' top above the staging plate (from published
-figures). The holder's top is level with it, so a board on the ledge and the datum PCB
+"""The LumenPnP board holders' seat above the staging plate: 8.40 mm in Opulo's published
+CAD and v4.1 STLs (board supports, static and dynamic board mounts and the datum board
+mount alike). The holder's top is level with it, so a board on the ledge and the datum PCB
 beside it are at the same height."""
 MARGIN = 4.0
 """How far the holder reaches beyond the PCB's outside edges."""
@@ -57,9 +59,10 @@ PIN_L = 10.0
 PIN_GRIP = 6.0
 """How deep the holder grips each pin. The pin's foot rests on the hole's floor, so its top
 stands PIN_L - PIN_GRIP - PCB_T = 2.4 mm above a 1.6 mm board's top."""
-PIN_GRIP_D = 2.9
-"""MEASURE: the printed pin hole, which most printers make a little small. Size it with
-the coupon."""
+PIN_GRIP_D = 3.1
+"""The printed pin hole, which most printers make a little small. 3.1 mm took a 3 mm pin
+with some effort in black PETG; smaller holes would not. Other printers and materials may
+differ: size it with the coupon."""
 VENT_D = 1.2
 """A hole from each pin hole's floor through the bottom, so pressing a pin in does not
 trap air, and a pin can be pushed out from below."""
@@ -74,12 +77,17 @@ M3_HEAD_H = 3.4
 """A counterbore for an M3 socket head (5.5 mm across, 3 mm tall), below the ledge's
 top."""
 PLATE_SCREWS = [(35.0, 5.0), (95.0, 5.0), (5.0, 35.0)]
-"""Holder to the staging plate, in the ledge, 30 mm apart: v4.1's 15 mm checkerboard and
-v4.2's 30 mm grid both have holes 30 mm apart. MEASURE: where the datum goes on the plates
-sets these against the plates' holes."""
+"""Holder to the staging plate, in the ledge, 30 mm apart. v4.1's plate has clearance holes
+every 30 mm along a row, rows 15 mm apart, alternate rows offset 15 mm: (5, 35) is two rows
+above the other two, in line with them. MEASURE: where the datum goes on the plate sets
+these against its holes."""
+PLATE_T = 3.0
+"""MEASURE: the staging plate's thickness (3.0 mm in Opulo's CAD)."""
+WING_NUT_THREAD = 5.0
+"""How far an M3 wing nut's thread reaches, plus a turn or two to spare, below the plate."""
 
 # The coupon.
-COUPON_SIZES = [2.8, 2.9, 3.0, 3.1]
+COUPON_SIZES = [2.9, 3.0, 3.1, 3.2]
 COUPON_PITCH = 9.0
 
 
@@ -164,6 +172,9 @@ def main() -> None:
         print(f"{name}: {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm")
     above = PIN_L - PIN_GRIP - PCB_T
     print(f"the pins stand {above:.1f} mm above a {PCB_T} mm board's top")
+    under_head = TOP - M3_HEAD_H
+    need = under_head + PLATE_T + WING_NUT_THREAD
+    print(f"plate screws: M3 x {need:.0f} or longer (the next stock length), into wing nuts")
     cq.exporters.export(
         holder(),
         str(out / "picnicplace-datum-holder.svg"),

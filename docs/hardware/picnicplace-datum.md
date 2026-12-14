@@ -67,18 +67,24 @@ LumenPnP board holders, or later vacuum standoffs, support the other sides.
     the hole's floor; a 10 mm pin then stands 2.4 mm above a 1.6 mm board's top. A small
     vent under each pin lets the air out as it goes in, and lets a pin be pushed out from
     below. Printers make small holes a little small, so print the coupon first
-    (`make_holder.py` writes it with the holder): it has the pin hole at 2.8, 2.9, 3.0 and
-    3.1 mm, and the one a pin presses into firmly is the size for the holder.
+    (`make_holder.py` writes it with the holder): it has the pin hole at 2.9, 3.0, 3.1 and
+    3.2 mm, and the one a pin presses into firmly is the size for the holder. In black
+    PETG, 3.1 mm took a pin with some effort and smaller holes would not, so the holder
+    uses 3.1 mm.
   - Its top is level with the LumenPnP board holders: 8.4 mm above the staging plate,
-    from published figures, to be checked with calipers. The board and the datum PCB
+    the seat height of every LumenPnP board support and board mount in Opulo's published
+    CAD and v4.1 STLs. The board and the datum PCB
     both rest on it, so a 1.6 mm board's top and the datum's top are both 10.0 mm
     above the plate, and the height the nozzles measure on the datum carries over.
   - The PCB screws to it with four M3 screws into heat-set inserts. Their heads stand
     about 2 mm above the datum's top; the nozzles cross them only at safe Z. Push the PCB
     against the pins, toward the board, before tightening them.
-  - It screws to the staging plate with M3 screws, 30 mm apart, counterbored in the
-    ledge, reached with no board in place. The 30 mm spacing fits v4.1's 15 mm
-    checkerboard and v4.2's 30 mm grid.
+  - It fastens to the staging plate with three M3 × 16 screws, 30 mm apart, counterbored
+    in the ledge and reached with no board in place. On v4.1 they pass through the
+    plate's clearance holes into wing nuts underneath, as the LumenPnP's own board holders
+    do. v4.1's holes are 30 mm apart along each row, with rows 15 mm apart and alternate
+    rows offset by 15 mm, so the three screws land on holes; the 30 mm spacing also fits
+    v4.2's 30 mm grid.
 
 ## Board sizes
 
@@ -123,10 +129,11 @@ To make one yourself:
 |---|---|---|
 | Datum PCB | 1 | `hardware/datum/picnicplace-datum.kicad_pcb`, plotted to Gerbers and a drill file: 2 layers, 1.6 mm, ENIG, black (or green) mask. Fabs usually make five at least. |
 | Dowel pins, 3 × 10 mm | 4 | Hardened, h6 or m6, rounded or chamfered end up. For example McMaster-Carr 91595A108 (m6, 100 for about $20) or FastenerMart PCH584-600 (DIN 6325, h6, plain steel: a wipe of oil keeps it from rusting). |
-| The holder | 1 | `make_holder.py`'s `picnicplace-datum-holder.stl`, in PLA or PETG; print the pin coupon first. |
+| The holder | 1 | `make_holder.py`'s `picnicplace-datum-holder-rev<X>.stl`, for the "rev" on the PCB's silkscreen (`--revision A` or `B` for those revisions), in PLA or PETG; print the pin coupon first. |
 | M3 heat-set inserts | 4 | For a 4.0 mm hole, up to 6 mm long. |
 | M3 × 6 screws | 4 | PCB to holder. Low or button heads stand lowest. |
-| M3 screws | 3 | Holder to staging plate, socket head; their length depends on the plate. |
+| M3 × 16 screws | 3 | Holder to staging plate, socket head (`make_holder.py` prints the shortest that reaches). |
+| M3 wing nuts | 3 | Under the staging plate, on the holder's screws. |
 | Calibration tokens | a few | See [Calibration token](calibration-token.md). |
 
 The datum, pins and tokens could also be sold together as a kit, with or without a printed
@@ -135,9 +142,6 @@ available under the same licence.
 
 ## Open questions
 
-- The holder's pin hole: 2.9 mm until a coupon is printed and tried.
-- The LumenPnP board holders' height, which sets the holder's height: 8.4 mm from
-  published figures, to be confirmed with calipers.
 - The exact hole layout of v4.2's metal staging plates.
 - Where the datum goes on the plates. The two plates are about 240 mm deep. A Letter
   board (216 mm) plus the 30 mm leg needs about 250 mm, and the bottom camera and the

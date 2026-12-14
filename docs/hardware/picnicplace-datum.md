@@ -129,7 +129,7 @@ To make one yourself:
 |---|---|---|
 | Datum PCB | 1 | `hardware/datum/picnicplace-datum.kicad_pcb`, plotted to Gerbers and a drill file: 2 layers, 1.6 mm, ENIG, black (or green) mask. Fabs usually make five at least. |
 | Dowel pins, 3 × 10 mm | 4 | Hardened, h6 or m6, rounded or chamfered end up. For example McMaster-Carr 91595A108 (m6, 100 for about $20) or FastenerMart PCH584-600 (DIN 6325, h6, plain steel: a wipe of oil keeps it from rusting). |
-| The holder | 1 | `make_holder.py`'s `picnicplace-datum-holder.stl`, in PLA or PETG; print the pin coupon first. |
+| The holder | 1 | `make_holder.py`'s `picnicplace-datum-holder-rev<X>.stl`, for the "rev" on the PCB's silkscreen (`--revision A` or `B` for those revisions), in PLA or PETG; print the pin coupon first. |
 | M3 heat-set inserts | 4 | For a 4.0 mm hole, up to 6 mm long. |
 | M3 × 6 screws | 4 | PCB to holder. Low or button heads stand lowest. |
 | M3 × 16 screws | 3 | Holder to staging plate, socket head (`make_holder.py` prints the shortest that reaches). |

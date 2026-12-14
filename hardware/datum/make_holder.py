@@ -2,9 +2,11 @@
 
 Run with CadQuery (2.4 or later), from anywhere:
 
-    python hardware/datum/make_holder.py
+    python hardware/datum/make_holder.py [--revision A]
 
-It writes STEP and STL files to out/ next to it. Every dimension is here: change it and
+It builds the holder for the datum PCB's current revision unless --revision names an
+earlier one, and engraves the revision on the holder's ledge to match the "rev" on the
+PCB's silkscreen. It writes STEP and STL files to out/ next to it. Every dimension is here: change it and
 run the script again rather than editing the models. Values marked MEASURE are not yet
 checked on a real machine. The design is described in docs/hardware/picnicplace-datum.md.
 
@@ -26,6 +28,7 @@ staging plate.
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 import cadquery as cq
@@ -39,7 +42,14 @@ SHORT = 75.0
 PCB_T = 1.6
 PIN_R = 1.5
 INSIDE = -PIN_R
-PINS = [(10.0, INSIDE), (40.0, INSIDE), (105.0, INSIDE), (INSIDE, 12.0)]
+REVISION = "C"
+"""The datum PCB's revision, as on its silkscreen. Only the locating pins differ: A and B
+share theirs (B only made the half-holes 3.1 mm), and C moved them."""
+PINS_BY_REVISION = {
+    "A": [(20.0, INSIDE), (105.0, INSIDE), (INSIDE, 32.0)],
+    "B": [(20.0, INSIDE), (105.0, INSIDE), (INSIDE, 32.0)],
+    "C": [(10.0, INSIDE), (40.0, INSIDE), (105.0, INSIDE), (INSIDE, 12.0)],
+}
 PCB_SCREWS = [(-26.0, -26.0), (-26.0, 41.0), (91.0, -26.0), (116.0, -26.0)]
 
 # The holder.
@@ -53,6 +63,11 @@ MARGIN = 4.0
 LEDGE = 10.0
 """How far the holder reaches in under the board being placed, from the board's edges."""
 CORNER_R = 3.0
+LABEL_AT = (72.0, 4.5)
+"""Where the revision is engraved: on the ledge along X, between the pins of every
+revision, where it shows when no board is loaded."""
+LABEL_H = 4.0
+LABEL_DEPTH = 0.6
 
 # The pins: 3 x 10 mm dowels, h6 or m6, rounded or chamfered end up.
 PIN_L = 10.0
@@ -119,10 +134,10 @@ def pin_hole(body: cq.Workplane, x: float, y: float, d: float) -> cq.Workplane:
     return body.cut(hole).cut(vent)
 
 
-def holder() -> cq.Workplane:
+def holder(revision: str = REVISION) -> cq.Workplane:
     body = cq.Workplane("XY").polyline(outline()).close().extrude(TOP)
     body = body.edges("|Z").fillet(CORNER_R)
-    for x, y in PINS:
+    for x, y in PINS_BY_REVISION[revision]:
         body = pin_hole(body, x, y, PIN_GRIP_D)
     inserts = (
         cq.Workplane("XY")
@@ -139,7 +154,13 @@ def holder() -> cq.Workplane:
         .circle(M3_HEAD_D / 2)
         .extrude(M3_HEAD_H)
     )
-    return body.cut(inserts).cut(screws).cut(heads)
+    label = (
+        cq.Workplane("XY")
+        .workplane(offset=TOP)
+        .center(*LABEL_AT)
+        .text(f"rev {revision}", LABEL_H, -LABEL_DEPTH, halign="center", valign="center")
+    )
+    return body.cut(inserts).cut(screws).cut(heads).cut(label)
 
 
 def coupon() -> cq.Workplane:
@@ -162,9 +183,18 @@ def coupon() -> cq.Workplane:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--revision",
+        default=REVISION,
+        choices=sorted(PINS_BY_REVISION),
+        help=f"the datum PCB's revision, from its silkscreen (default {REVISION})",
+    )
+    revision = parser.parse_args().revision
     out = HERE / "out"
     out.mkdir(exist_ok=True)
-    for name, make in (("holder", holder), ("pin-coupon", coupon)):
+    parts = ((f"holder-rev{revision}", lambda: holder(revision)), ("pin-coupon", coupon))
+    for name, make in parts:
         part = make()
         bb = part.val().BoundingBox()
         cq.exporters.export(part, str(out / f"picnicplace-datum-{name}.step"))
@@ -176,8 +206,8 @@ def main() -> None:
     need = under_head + PLATE_T + WING_NUT_THREAD
     print(f"plate screws: M3 x {need:.0f} or longer (the next stock length), into wing nuts")
     cq.exporters.export(
-        holder(),
-        str(out / "picnicplace-datum-holder.svg"),
+        holder(revision),
+        str(out / f"picnicplace-datum-holder-rev{revision}.svg"),
         opt={"width": 900, "height": 600, "projectionDir": (-0.4, -0.8, 0.6)},
     )
 

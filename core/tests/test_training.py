@@ -74,6 +74,9 @@ def test_training_finds_a_light_that_shows_the_metal_and_waits_for_approval() ->
         ok(s.wait(s.post("/api/v1/placement/pick", pick)))
         op = ok(s.wait(s.post("/api/v1/placement/align", {"nozzle_id": "N1"})))
         assert "Seen as trained" in op["message"], op["message"]
+        # Seen under its own light, which then goes back to white (on a real LumenPnP a
+        # part's color stayed on through placing and the next picks).
+        assert s.state()["lights"] == {}
         target = {"nozzle_id": "N1", "x": 150.0, "y": 280.0, "rotation": 30.0}
         ok(s.wait(s.post("/api/v1/placement/place", target)))
         part = placed(client)[-1]

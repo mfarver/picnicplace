@@ -53,7 +53,7 @@ from picnicplace.machine.errors import (
     UntrainableError,
     VisionError,
 )
-from picnicplace.machine.profile import Camera, LightColor, Location, Nozzle, Point
+from picnicplace.machine.profile import WHITE, Camera, LightColor, Location, Nozzle, Point
 from picnicplace.machine.service import MachineService
 from picnicplace.machine.sniff import SNIFF_STEP_MM, SniffError, floor_message, sniff
 from picnicplace.recorder import VISION_FUNCTIONS
@@ -110,6 +110,14 @@ EMBOSSED_SNIFF_BELOW_MM = 1.2
 below the tape's surface (the feeder's pick height): a sniff there goes this far below.
 On a real LumenPnP (2026-11-20), an LM63615 (WQFN) in 12 mm black embossed tape was not
 reached 0.5 mm below the surface."""
+STRIP_SEARCH_ABOVE_MM = 4.0
+"""A strip with no pick height is searched from this far above its parts' top at the
+board's height, not from safe Z: on a real LumenPnP (2026-12-15) the tops on four strips
+were 0.35 mm below to 0.6 mm above it, and stepping down from safe Z took over a minute."""
+STRIP_EMBOSSED_SEARCH_BELOW_MM = 3.5
+"""...and in embossed tape goes this far below it: a part lies at the bottom of a pocket
+deeper than it is. On the same machine a PMEG100V060 (0.95 mm, 12 mm tape) and a TSZ124
+(1.2 mm, 16 mm tape) lay about 2.5 mm below. The search stops at the first seal."""
 DEEPER_SNIFF_MM = 1.0
 """A sniff that reaches the bottom of its search without sealing searches once more, this
 much further down (never past the bottom of the nozzle's travel). On a real LumenPnP
@@ -729,8 +737,12 @@ class PlacementService:
         feeders.took_fixed(fixed_id)  # tried or taken, that pocket is done with
         if check is not None:
             self._check_tape(fixed_id, label, check)
+        tape = feeders.tape_of(part) if part is not None else None
+        below = None
+        if tape is not None and tape.kind == "embossed":
+            below = STRIP_EMBOSSED_SEARCH_BELOW_MM if search else EMBOSSED_SNIFF_BELOW_MM
         top = await self._take_counted(
-            fixed_id, how, nozzle, at, height, label, search, defer=defer
+            fixed_id, how, nozzle, at, height, label, search, below=below, defer=defer
         )
         self._loads[nozzle.id] = self._picked(nozzle, part, fixed_id, angle, at, base, how)
         what = part.id if part else "a part"
@@ -794,11 +806,13 @@ class PlacementService:
         note = ""
         try:
             if search and top is None:
-                found = await self._search_take(nozzle, at, height, label, defer)
+                found = await self._search_take(
+                    nozzle, at, height, label, below or PART_SNIFF_BELOW_MM, defer
+                )
                 self._feeders.set_part_top(source_id, found, nozzle)
                 note = (
                     f" (no pick height set: found the part's top at Z {found:.2f} by touch, "
-                    "searching down from safe Z)"
+                    "searching down from just above the board's height)"
                 )
             elif self.sniff_heights and top is None:
                 depth = below or PART_SNIFF_BELOW_MM
@@ -1010,22 +1024,27 @@ class PlacementService:
         return found
 
     async def _search_take(
-        self, nozzle: Nozzle, at: Point, floor: float, label: str, defer: bool = False
+        self,
+        nozzle: Nozzle,
+        at: Point,
+        floor: float,
+        label: str,
+        below: float = PART_SNIFF_BELOW_MM,
+        defer: bool = False,
     ) -> float:
-        """Take a part whose top is not known by touch: step down onto it from safe Z to
-        a little below ``floor``. Returns its top."""
+        """Take a part whose top is not known by touch: step down onto it from a little
+        above ``floor`` (its top at the board's height; no higher than safe Z) to
+        ``below`` under it. Returns its top."""
         safe = self._machine.profile.safe_z
-        bottom = floor - PART_SNIFF_BELOW_MM
+        above = min(STRIP_SEARCH_ABOVE_MM, safe - floor)
         missed = (
-            f"{nozzle.label} searched down from safe Z (Z {safe:g}) to Z {bottom:.2f} over "
-            f"{label} and found no part: check there is a part in the pocket. If the strip's "
-            "holder sits lower than a board, set its pick height (the nozzle height at the "
-            "top of a part, in the Feeders workspace)"
+            f"{nozzle.label} searched down from Z {floor + above:.2f} to Z {floor - below:.2f} "
+            f"over {label} and found no part: check there is a part in the pocket. If the "
+            "strip's holder lifts its tape more than a few millimeters above a board, or sits "
+            "lower, set its pick height (the nozzle height at the top of a part, in the "
+            "Feeders workspace)"
         )
-        above = max(PART_SNIFF_ABOVE_MM, safe - floor)
-        return await self._sniff_take(
-            nozzle, at, floor, label, above, PART_SNIFF_BELOW_MM, missed, defer
-        )
+        return await self._sniff_take(nozzle, at, floor, label, above, below, missed, defer)
 
     def _view(
         self, camera: Camera, part: Part | None, library: Library | None, width: int
@@ -1189,7 +1208,19 @@ class PlacementService:
         part is measured as it will be placed and only the few degrees alignment finds are
         turned afterward: any error in where the nozzle's tip turns about then barely
         moves it. (On a real LumenPnP, two of eight 0603s turned 88 and 180 degrees after
-        alignment landed 0.3 to 0.45 mm off.)"""
+        alignment landed 0.3 to 0.45 mm off.) A part's own colored light goes back to the
+        usual one afterward, so the light does not stay colored through placing and the
+        picks after it, as if every part were seen so."""
+        try:
+            return await self._align_part(nozzle, place_angle)
+        finally:
+            camera = self._bottom_camera()
+            light = camera.light_output
+            color = self._machine.driver.light_colors.get(light) if light else None
+            if self._machine.connected and color is not None and color != WHITE:
+                await self._machine.light_for(camera)
+
+    async def _align_part(self, nozzle: Nozzle, place_angle: float | None) -> str:
         load = self._load(nozzle)
         camera = self._bottom_camera()
         assert camera.focus_height is not None

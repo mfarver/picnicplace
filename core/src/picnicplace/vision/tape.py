@@ -68,7 +68,9 @@ LOOSE_MIN_AREA_MM2 = 0.4
 LOOSE_MIN_SIDE_MM = 0.4
 """...and is at least this wide: thin marks (a crease, a printed line) are not parts."""
 LOOSE_MAX_SIDE_MM = 3.5
-"""...and no longer than this: paper tape carries parts up to a 1206 (3.2 mm)..."""
+"""...and no longer than this: paper tape carries parts up to a 1206 (3.2 mm). A longer
+region at the picture's edge is dropped before the pockets are blanked out, which could
+cut it into part-sized pieces..."""
 LOOSE_CORE = 0.75
 """...and its darkest tenth is darker than this fraction of the paper: on real frames a
 part's body, or even its white back, reached 0.17 to 0.71. Both keep out the feeder's own
@@ -204,6 +206,15 @@ def loose_parts(
     edge = max(1, round(EDGE_MM / mm_per_px)) * 2 + 1
     inside = cv2.erode(inside, np.ones((edge, edge), np.uint8))
     odd = ((gray < LOOSE_DARK * paper) & (inside > 0)).astype(np.uint8) * 255
+    # Before the pockets are blanked out, which could cut it short: a region at the
+    # picture's edge longer than any part is the feeder's own white plastic.
+    height, width = odd.shape[:2]
+    regions, _ = cv2.findContours(odd, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    for region in regions:
+        x, y, w, h = cv2.boundingRect(region)
+        at_edge = x == 0 or y == 0 or x + w >= width or y + h >= height
+        if at_edge and max(cv2.minAreaRect(region)[1]) * mm_per_px > LOOSE_MAX_SIDE_MM:
+            cv2.drawContours(odd, [region], -1, 0, -1)
     for corners in keep_out:
         cv2.fillPoly(odd, [np.array([(round(x), round(y)) for x, y in corners], np.int32)], 0)
     speck = max(3, round(0.1 / mm_per_px)) | 1

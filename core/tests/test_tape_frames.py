@@ -115,6 +115,8 @@ def test_pockets_holding_a_part_are_told_from_empty_ones(
         # The feeder's white plastic at the picture's top edge, a little grayer than the
         # paper: paused a real run (2026-12-15) as a loose part.
         ("tape-feeder-edge", 0),
+        # The same, a pick later: a little darker, and cut short by the next pocket.
+        ("tape-feeder-edge-2", 0),
     ],
 )
 def test_parts_lying_loose_on_the_tape_are_seen(name: str, loose: int) -> None:

@@ -117,6 +117,8 @@ def test_pockets_holding_a_part_are_told_from_empty_ones(
         ("tape-feeder-edge", 0),
         # The same, a pick later: a little darker, and cut short by the next pocket.
         ("tape-feeder-edge-2", 0),
+        # Slot 30's, the next board: the plastic in two pieces, each shorter than a part.
+        ("tape-feeder-edge-3", 0),
     ],
 )
 def test_parts_lying_loose_on_the_tape_are_seen(name: str, loose: int) -> None:

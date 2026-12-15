@@ -148,12 +148,13 @@ SIZE_TOLERANCE = 0.35
 ELONGATED = 1.2
 """An outline longer than this times its width has two ways round, not four: its longer
 side is told from its shorter."""
-TAPE_TURN_MAX_DEG = 30.0
-"""A part in a pocket cannot turn further than this from its tape's angle (a half turn
-aside, which the pads may show): bottom vision that finds it so took the wrong sides of
-a squarish outline for its long ones, and the look fails rather than placing it a quarter
-turn wrong. On a real LumenPnP (2026-12-15) a TPS22918 (SOT-23-6, 2.9 x 2.8 mm with its
-leads) was placed 89 degrees off so."""
+TAPE_TURN_MAX_DEG = 60.0
+"""Bottom vision that finds a part turned further than this from its tape's angle (a half
+turn aside, which the pads may show), near a quarter turn, took the wrong sides of a
+squarish outline for its long ones: the look fails rather than placing it a quarter turn
+wrong. On a real LumenPnP (2026-12-15) a TPS22918 (SOT-23-6, 2.9 x 2.8 mm with its leads)
+was placed 89 degrees off so. A heavy part can really turn on the tip, though: an SRN8040
+(8 x 8 mm) was seen, rightly, 35 degrees off."""
 SECOND_LOOK_DEG = 0.5
 """A part the bottom camera finds more than this many degrees from its place angle is
 turned by that much while still over the camera, and looked at again, and placed as that

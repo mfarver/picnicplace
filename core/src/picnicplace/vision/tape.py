@@ -67,6 +67,14 @@ LOOSE_MIN_AREA_MM2 = 0.4
 """A loose part covers at least this much: an 0402 is 0.5 mm²."""
 LOOSE_MIN_SIDE_MM = 0.4
 """...and is at least this wide: thin marks (a crease, a printed line) are not parts."""
+LOOSE_MAX_SIDE_MM = 3.5
+"""...and no longer than this: paper tape carries parts up to a 1206 (3.2 mm)..."""
+LOOSE_CORE = 0.75
+"""...and its darkest tenth is darker than this fraction of the paper: on real frames a
+part's body, or even its white back, reached 0.17 to 0.71. Both keep out the feeder's own
+white plastic at the picture's edge, a little grayer than the paper, which paused a real
+run (2026-12-15) as a loose part: a band 4 mm long across the tape, or, cut into pieces,
+no darker than 0.78."""
 EDGE_MM = 0.3
 """Loose parts are looked for this far inside the tape's edges."""
 
@@ -206,6 +214,12 @@ def loose_parts(
         area = cv2.contourArea(blob) * mm_per_px**2
         (cx, cy), (bw, bh), _ = cv2.minAreaRect(blob)
         if area < LOOSE_MIN_AREA_MM2 or min(bw, bh) * mm_per_px < LOOSE_MIN_SIDE_MM:
+            continue
+        if max(bw, bh) * mm_per_px > LOOSE_MAX_SIDE_MM:
+            continue
+        inside_blob = np.zeros_like(odd)
+        cv2.drawContours(inside_blob, [blob], -1, 255, -1)
+        if float(np.percentile(gray[inside_blob > 0], 10)) >= LOOSE_CORE * paper:
             continue
         found.append((float(cx), float(cy), round(area, 2)))
     return found

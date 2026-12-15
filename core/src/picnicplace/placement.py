@@ -114,10 +114,12 @@ STRIP_SEARCH_ABOVE_MM = 4.0
 """A strip with no pick height is searched from this far above its parts' top at the
 board's height, not from safe Z: on a real LumenPnP (2026-12-15) the tops on four strips
 were 0.35 mm below to 0.6 mm above it, and stepping down from safe Z took over a minute."""
-STRIP_EMBOSSED_SEARCH_BELOW_MM = 3.5
-"""...and in embossed tape goes this far below it: a part lies at the bottom of a pocket
-deeper than it is. On the same machine a PMEG100V060 (0.95 mm, 12 mm tape) and a TSZ124
-(1.2 mm, 16 mm tape) lay about 2.5 mm below. The search stops at the first seal."""
+STRIP_EMBOSSED_SEARCH_BELOW_MM = 2.5
+"""...and in embossed tape goes down to this far below the board's height, whatever the
+part's height: the part lies in a pocket below the tape's top, and the holders put the
+tape's top at about the board's. On the same machine a PMEG100V060 (0.95 mm) lay 1.5 mm
+below the board's height, and an SRN8040 (4 mm) below it too, 4.5 mm under where its top
+would have been on the board. The search stops at the first seal."""
 DEEPER_SNIFF_MM = 1.0
 """A sniff that reaches the bottom of its search without sealing searches once more, this
 much further down (never past the bottom of the nozzle's travel). On a real LumenPnP
@@ -146,6 +148,12 @@ SIZE_TOLERANCE = 0.35
 ELONGATED = 1.2
 """An outline longer than this times its width has two ways round, not four: its longer
 side is told from its shorter."""
+TAPE_TURN_MAX_DEG = 30.0
+"""A part in a pocket cannot turn further than this from its tape's angle (a half turn
+aside, which the pads may show): bottom vision that finds it so took the wrong sides of
+a squarish outline for its long ones, and the look fails rather than placing it a quarter
+turn wrong. On a real LumenPnP (2026-12-15) a TPS22918 (SOT-23-6, 2.9 x 2.8 mm with its
+leads) was placed 89 degrees off so."""
 SECOND_LOOK_DEG = 0.5
 """A part the bottom camera finds more than this many degrees from its place angle is
 turned by that much while still over the camera, and looked at again, and placed as that
@@ -740,7 +748,11 @@ class PlacementService:
         tape = feeders.tape_of(part) if part is not None else None
         below = None
         if tape is not None and tape.kind == "embossed":
-            below = STRIP_EMBOSSED_SEARCH_BELOW_MM if search else EMBOSSED_SNIFF_BELOW_MM
+            if search:
+                tall = part.height if part is not None and part.height is not None else 0.0
+                below = tall + STRIP_EMBOSSED_SEARCH_BELOW_MM
+            else:
+                below = EMBOSSED_SNIFF_BELOW_MM
         top = await self._take_counted(
             fixed_id, how, nozzle, at, height, label, search, below=below, defer=defer
         )
@@ -1349,6 +1361,14 @@ class PlacementService:
                 + ((first or found_other) and f".{(first or found_other).rstrip('.')}")
             )
         center, angle = look.center, look.angle
+        turned = abs(wrap(angle - expected))
+        if min(turned, 180.0 - turned) > TAPE_TURN_MAX_DEG:
+            raise VisionError(
+                f"the {camera.label.lower()} found the part on {nozzle.id} turned "
+                f"{wrap(angle - expected):+.0f} degrees from the tape's angle, further than "
+                "a part in a pocket can turn: it took the wrong sides for the part's long "
+                "ones. If this repeats, train the part (Placement panel)"
+            )
         offset = rotate(Point(x=center.x - nozzle_at.x, y=center.y - nozzle_at.y), -nozzle_angle)
         alignment = Alignment(
             dx=round(offset.x, 4), dy=round(offset.y, 4), angle=wrap(angle - nozzle_angle)

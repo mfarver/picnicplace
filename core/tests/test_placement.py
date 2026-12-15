@@ -5,6 +5,7 @@ really was, held off-center and turned as it was picked, and left where it was l
 So these tests check where the part landed, not what the core believes.
 """
 
+import dataclasses
 import math
 import re
 from collections.abc import Iterator
@@ -820,3 +821,27 @@ def test_a_part_no_way_of_looking_sees_is_given_up(
         assert op["status"] == "failed"
         assert "nor under other lights and ways of looking" in op["error"], op
         assert "Training it: training found no way of seeing" in op["error"], op
+
+
+def test_a_part_seen_a_quarter_turn_from_its_tape_is_not_placed_so(
+    lumen: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A squarish outline read the wrong way round finds the part turned about 90 degrees
+    from its tape's angle, further than a part in a pocket can turn: the look fails, and
+    the part is not placed a quarter turn wrong (on a real LumenPnP a SOT-23-6 was)."""
+    service = lumen.app.state.ctx.placement  # type: ignore[attr-defined]
+    measure = service._measure
+
+    async def quarter_turn(*args: Any, **kwargs: Any) -> Any:
+        look = await measure(*args, **kwargs)
+        return None if look is None else dataclasses.replace(look, angle=look.angle + 89.0)
+
+    monkeypatch.setattr(service, "_measure", quarter_turn)
+    with connect(lumen) as s:
+        set_up(lumen, s)
+        ok(s.wait(s.post("/api/v1/placement/pick", {"slot_id": "1", "nozzle_id": "N1"})))
+        op = s.wait(s.post("/api/v1/placement/align", {"nozzle_id": "N1"}))
+        assert op["status"] == "failed", op
+        assert "turned +89 degrees from the tape's angle" in op["error"], op["error"]
+        load = lumen.get("/api/v1/placement").json()["loads"][0]
+        assert load["alignment"] is None

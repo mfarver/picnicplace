@@ -189,19 +189,25 @@ def test_vacuum_readings(variant: str) -> None:
     run(scenario)
 
 
-def test_a_sensor_read_goes_out_while_the_head_travels() -> None:
-    """M400 holds the link until a move ends, so it waits until the move is about done:
-    a vacuum read during the move is answered while the head is still on its way."""
+def test_a_sensor_read_waits_for_the_head_to_stop() -> None:
+    """I2C reads sent while the steppers ran hung a real LumenPnP's I2C bus, so a vacuum
+    read asked for during a move goes out only once the move has ended; the poller's
+    reads too. Other commands still go out while the head travels."""
 
     async def scenario() -> None:
         async with lumenpnp() as (driver, fake):
+            await driver.set_output("pump_n1", True)  # the poller reads every 0.1 s
             move = asyncio.create_task(driver.move_to({"X": 400.0}, speed=20.0))
             await asyncio.sleep(0.05)
-            await driver.refresh_input("vac_n1")
+            start = len(fake.received)
+            await driver.set_output("light_top", True)  # not a read: goes out at once
             assert not move.done()
             assert 0 < fake.actual()["X"] < 400
+            await driver.refresh_input("vac_n1")
+            assert fake.actual()["X"] == pytest.approx(400)  # read with the head stopped
             await move
-            assert driver.position["X"] == pytest.approx(400)
+            during = fake.received[start : fake.received.index("M400", start)]
+            assert not [line for line in during if line.startswith(("M260", "M261"))]
 
     run(scenario)
 

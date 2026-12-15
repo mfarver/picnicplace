@@ -12,13 +12,17 @@ supplies the machine-specific parts):
 - Home: the profile's home commands (``G28``), then ``M114``.
 - Move: ``G0`` with only the axes that change and a feed rate, then ``M400`` to wait for
   the move to finish, then ``M114``. ``M400`` holds the link until the move ends, so it is
-  sent only once the move should be about done: until then the link is free, and sensor
-  reads and feeder packets go out while the head travels (the firmware answers them as
-  it moves). While a move runs, the reported position is interpolated so clients see the
-  head travel; ``M114`` corrects it at the end.
+  sent only once the move should be about done: until then the link is free, and feeder
+  packets go out while the head travels (the firmware answers them as it moves). While a
+  move runs, the reported position is interpolated so clients see the head travel;
+  ``M114`` corrects it at the end.
 - Outputs: the profile's on and off commands.
 - Analog inputs (vacuum sensors): polled with the profile's read commands, faster while
-  any output is on.
+  any output is on, and only while the head stands still: a read waits for a move to end.
+  On a real LumenPnP, I2C reads (``M260``/``M261``) sent while the steppers ran left the
+  controller's I2C bus hung within minutes (December 2026): every read then returned the
+  same stale byte until a power cycle. With reads only between moves, the November runs
+  never hung.
 - Stop: the profile's stop command (``M410``), sent at once, bypassing the queue.
 - Emergency stop: ``M112``, sent at once. The firmware halts; ``reset`` reconnects and
   waits for it to come back (someone may need to press its reset button).
@@ -114,6 +118,9 @@ class MarlinDriver(MotionDriver):
         self._connected = False
         self._halted = False
         self._stopping = False
+        self._still = asyncio.Event()
+        """Set while no move runs: sensor reads wait for it (see the module's notes)."""
+        self._still.set()
         self.firmware: str | None = None
         self.machine_type: str | None = None
         self._warnings: dict[str, str] = {}
@@ -264,15 +271,19 @@ class MarlinDriver(MotionDriver):
         distance = math.sqrt(sum((v - start[a]) ** 2 for a, v in moves.items()))
         duration = distance / feed / self._move_time_scale
 
-        await self._command(f"G0 {words} F{feed * 60:.0f}")
-        follow = asyncio.create_task(self._interpolate(start, {**start, **moves}, duration))
+        self._still.clear()
+        follow: asyncio.Task[None] | None = None
         try:
+            await self._command(f"G0 {words} F{feed * 60:.0f}")
+            follow = asyncio.create_task(self._interpolate(start, {**start, **moves}, duration))
             await self._travel(duration)
             await self._command("M400", timeout_s=duration * 2 + self._timeout_s)
         finally:
-            follow.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await follow
+            self._still.set()
+            if follow is not None:
+                follow.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await follow
         if self._connected and not self._halted:
             await self._sync_position()
         self._check_stopped()
@@ -429,12 +440,18 @@ class MarlinDriver(MotionDriver):
             self._notify()
 
     async def _read_input(self, input_id: str, spec: MarlinInput) -> float | bool | None:
-        if not self._connected or self._halted:
-            return None
-        async with self._lock:
-            reply: list[str] = []
-            for line in spec.read:
-                reply = await self._command_locked(line, self._timeout_s)
+        while True:
+            await self._still.wait()
+            if not self._connected or self._halted:
+                return None
+            async with self._lock:
+                # A move may have started while this read waited for the lock.
+                if not self._still.is_set():
+                    continue
+                reply: list[str] = []
+                for line in spec.read:
+                    reply = await self._command_locked(line, self._timeout_s)
+                break
         pattern = self._input_patterns[input_id]
         for line in reply:
             m = pattern.search(line)

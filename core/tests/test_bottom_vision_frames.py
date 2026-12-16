@@ -91,6 +91,24 @@ def test_an_overexposed_0603_is_found_by_its_outline() -> None:
     assert outline is not None and about_body
 
 
+def test_a_soic_seen_by_its_leads_is_matched_to_its_pads_not_its_body() -> None:
+    """A real ATECC608 (SOIC-8) on a LumenPnP's N08 tip: its leads, tip to tip across,
+    and its pin rows along make a 6.1 by 4.3 mm outline. Its 3.9 by 4.9 mm body, whose
+    long side runs the other way, is within the tolerance too: taken first, it turned
+    the part a quarter turn wrong (2026-12-16)."""
+    mm = 0.0345
+    image = _frame("lumenpnp-bottom-soic8-leads.webp")
+    box = find_part(image, 155.68, 120, 163.57)
+    assert box is not None
+    measured = (box.width * mm, box.height * mm)
+    assert sorted(measured) == pytest.approx([4.3, 6.1], abs=0.15)
+    long_side = box.angle if box.width >= box.height else box.angle + 90
+    # The leads stick out left and right: the outline's long side runs across the rows.
+    assert math.remainder(long_side, 180) == pytest.approx(0, abs=3)
+    outline, about_body = outline_matched(measured, Size(x=3.9, y=4.9), Point(x=6.9, y=4.41))
+    assert outline == Point(x=6.9, y=4.41) and not about_body
+
+
 def test_a_sot23s_pads_are_not_the_same_turned_half_way() -> None:
     chip = Footprint(
         id="R",

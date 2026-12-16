@@ -290,7 +290,9 @@ def test_a_strip_with_no_pick_height_is_searched_for_from_above_the_board() -> N
         move_to_bed(client, s, "EX-C0805-1U", strip())
         plan = s.post("/api/v1/run/plan", {"job_id": "demo"}).json()
         warnings = [i["message"] for i in plan["issues"] if i["severity"] == "warning"]
-        assert any(w.startswith("T1 has no pick height: its first pick searches") for w in warnings)
+        assert any(
+            w.startswith("T1 has no pick height: the first pick from each") for w in warnings
+        )
 
         op = ok(s.wait(s.post("/api/v1/placement/pick", {"slot_id": "T1", "nozzle_id": "N1"})))
         assert "no pick height set: found the part's top at Z" in op["message"], op["message"]
@@ -336,11 +338,14 @@ def empty_tray_run(client: TestClient, s: Session) -> dict[str, Any]:
     assert s.post("/api/v1/feeders/fixed/T1/refill", {"picked": 2}).json()["remaining"] == 0
 
     plan = s.post("/api/v1/run/plan", {"job_id": "demo"}).json()
-    warnings = [i["message"] for i in plan["issues"] if i["severity"] == "warning"]
-    assert (
-        "T1 has 0 parts left and this job takes 1: the run will pause for you to refill it"
-        in warnings
+    warnings = [i for i in plan["issues"] if i["severity"] == "warning"]
+    # What will run out comes first, flagged, naming the placement that would wait.
+    assert warnings[0]["shortage"] is True, warnings
+    assert warnings[0]["message"] == (
+        "T1 (SOIC tray) has 0 parts left and this job takes 1, so C1 (board 1) would wait: "
+        "refill it before starting, or the run will pause for you to"
     )
+    assert not any(w["shortage"] for w in warnings[1:])
 
     op = s.wait(s.post("/api/v1/run/start", {"job_id": "demo", "skip_blocked": True}))
     assert op["status"] == "failed"

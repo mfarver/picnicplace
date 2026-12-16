@@ -3563,6 +3563,12 @@ export interface components {
              * @enum {string}
              */
             severity: "error" | "warning";
+            /**
+             * Shortage
+             * @description A strip, tray, or counted reel that holds fewer parts than the run takes from it: the run will pause for a refill. Listed before the other warnings.
+             * @default false
+             */
+            shortage: boolean;
         };
         /** Job */
         "Job-Input": {

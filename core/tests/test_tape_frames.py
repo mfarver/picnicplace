@@ -119,6 +119,9 @@ def test_pockets_holding_a_part_are_told_from_empty_ones(
         ("tape-feeder-edge-2", 0),
         # Slot 30's, the next board: the plastic in two pieces, each shorter than a part.
         ("tape-feeder-edge-3", 0),
+        # Slot 29's again (2026-12-16): the plastic's lower half breaks away from the
+        # part touching the edge, so it is not dropped as an edge region.
+        ("tape-feeder-edge-4", 0),
     ],
 )
 def test_parts_lying_loose_on_the_tape_are_seen(name: str, loose: int) -> None:

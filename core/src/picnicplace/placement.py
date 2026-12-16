@@ -353,8 +353,12 @@ def outline_matched(
     measured: tuple[float, float], body: Size | None, pads: Point | None
 ) -> tuple[Point | None, bool]:
     """Which outline the part's measures ``measured`` (mm, either way round) match: its
-    footprint's body (and True), or its pads' extent (and False); None if neither."""
+    footprint's body (and True), or its pads' extent (and False), whichever is nearer;
+    None if neither. Nearer, not first: a SOIC-8 seen by its leads, 6.1 by 4.3 mm, is
+    within the tolerance of its 3.9 by 4.9 mm body too, whose long side runs the other
+    way, and was turned a quarter turn wrong (2026-12-16)."""
     seen = sorted(measured)
+    best: tuple[float, Point, bool] | None = None
     for size, about_body in (
         (Point(x=body.x, y=body.y) if body is not None else None, True),
         (pads, False),
@@ -362,9 +366,10 @@ def outline_matched(
         if size is None:
             continue
         want = sorted((size.x, size.y))
-        if all(abs(m - e) <= SIZE_TOLERANCE * e for m, e in zip(seen, want, strict=True)):
-            return size, about_body
-    return None, False
+        off = max(abs(m - e) / e for m, e in zip(seen, want, strict=True))
+        if off <= SIZE_TOLERANCE and (best is None or off < best[0]):
+            best = (off, size, about_body)
+    return (best[1], best[2]) if best is not None else (None, False)
 
 
 def _footprint_center(part: Part | None, library: Library | None) -> tuple[Point, Point] | None:

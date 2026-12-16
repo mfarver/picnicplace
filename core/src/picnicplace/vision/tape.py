@@ -78,6 +78,14 @@ part's body, or even its white back, reached 0.17 to 0.71. Both keep out the fee
 white plastic at the picture's edge, a little grayer than the paper, which paused a real
 run (2026-12-15) as a loose part: a band 4 mm long across the tape, or, cut into pieces,
 no darker than 0.78."""
+LOOSE_EDGE_DARK = 0.95
+"""What touches the picture's edge is judged at this, of the paper's brightness: the
+feeder's plastic there is a little grayer than the paper, unevenly, and at the stricter
+level it falls apart into pieces that do not reach the edge. Only what lies within
+LOOSE_EDGE_MM of the edge is dropped this way: further in, the paper's own shaded margin,
+as gray, can join the edge to the pockets."""
+LOOSE_EDGE_MM = 1.5
+"""The plastic reached 1.4 mm into the picture (2026-12-16)."""
 EDGE_MM = 0.3
 """Loose parts are looked for this far inside the tape's edges."""
 
@@ -208,13 +216,27 @@ def loose_parts(
     inside = cv2.erode(inside, np.ones((edge, edge), np.uint8))
     odd = ((gray < LOOSE_DARK * paper) & (inside > 0)).astype(np.uint8) * 255
     # Before the pockets are blanked out, which could cut it short: a region touching
-    # the picture's edge is the feeder's own white plastic.
+    # the picture's edge is the feeder's own white plastic. The plastic is judged a
+    # little grayer than the paper, so that it holds together in one piece.
     height, width = odd.shape[:2]
+    grayer = ((gray < LOOSE_EDGE_DARK * paper) & (inside > 0)).astype(np.uint8) * 255
+    grain = max(3, round(0.1 / mm_per_px)) | 1
+    grayer = cv2.morphologyEx(grayer, cv2.MORPH_OPEN, np.ones((grain, grain), np.uint8))
+    border = np.zeros_like(odd)
+    margin = round(LOOSE_EDGE_MM / mm_per_px)
+    cv2.rectangle(border, (margin, margin), (width - 1 - margin, height - 1 - margin), 255, -1)
+    regions, _ = cv2.findContours(grayer, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    for region in regions:
+        x, y, w, h = cv2.boundingRect(region)
+        if x == 0 or y == 0 or x + w >= width or y + h >= height:
+            # Only near the edge: the paper's shaded margin can join it to the pockets.
+            near = np.zeros_like(odd)
+            cv2.drawContours(near, [region], -1, 255, -1)
+            odd[(near > 0) & (border == 0)] = 0
     regions, _ = cv2.findContours(odd, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     for region in regions:
         x, y, w, h = cv2.boundingRect(region)
-        at_edge = x == 0 or y == 0 or x + w >= width or y + h >= height
-        if at_edge:
+        if x == 0 or y == 0 or x + w >= width or y + h >= height:
             cv2.drawContours(odd, [region], -1, 0, -1)
     for corners in keep_out:
         cv2.fillPoly(odd, [np.array([(round(x), round(y)) for x, y in corners], np.int32)], 0)

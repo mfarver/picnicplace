@@ -86,7 +86,7 @@ from pydantic import Field, computed_field
 from picnicplace.calibration import current, run_issues
 from picnicplace.camera.source import Image
 from picnicplace.camera.synthetic import BoardScene
-from picnicplace.feeders.service import FeederService, FeedersState, rotate
+from picnicplace.feeders.service import FeederService, FeedersState, FixedFeederState, rotate
 from picnicplace.feeders.setup import PickCorrection
 from picnicplace.job.footprint_check import footprint_mismatch
 from picnicplace.job.layout import Issue, MachinePlacement, layout
@@ -647,27 +647,62 @@ def _source(slot_id: str) -> str:
 def short_reels(items: list[RunItem], feeders: FeedersState) -> list[Issue]:
     """A warning for each feeder whose reel, as counted, has fewer parts left than the
     placements planned from it."""
-    needed: dict[str, int] = {}
+    needed: dict[str, list[RunItem]] = {}
     for item in items:
         if item.status == "pending" and item.slot_id is not None:
-            needed[item.slot_id] = needed.get(item.slot_id, 0) + 1
+            needed.setdefault(item.slot_id, []).append(item)
     issues: list[Issue] = []
     for s in feeders.slots:
         a = s.feeder.assignment if s.feeder else None
-        n = needed.get(s.slot.id, 0)
-        if a is None or a.reel_left is None or n <= a.reel_left:
+        takes = needed.get(s.slot.id, [])
+        if a is None or a.reel_left is None or len(takes) <= a.reel_left:
             continue
         issues.append(
             Issue(
                 severity="warning",
+                shortage=True,
                 message=(
                     f"{s.slot.label}'s reel of {a.part_id} has {a.reel_left} parts left by its "
-                    f"count, and the job places {n} from it: load a fuller reel, or splice on "
-                    "more and set its count (Feeders workspace)"
+                    f"count, and the job places {len(takes)} from it, so "
+                    f"{_short_refs(takes[a.reel_left :])} would wait: load a fuller reel, or "
+                    "splice on more and set its count (Feeders workspace)"
                 ),
             )
         )
     return issues
+
+
+def uncounted_reels(items: list[RunItem], feeders: FeedersState) -> list[Issue]:
+    """One warning naming the feeders the run picks from whose reel has no count: the plan
+    cannot tell whether they hold enough."""
+    used = {i.slot_id for i in items if i.status == "pending" and i.slot_id is not None}
+    slots = [
+        s.slot.label
+        for s in feeders.slots
+        if s.slot.id in used
+        and s.feeder is not None
+        and s.feeder.assignment is not None
+        and s.feeder.assignment.reel_left is None
+    ]
+    if not slots:
+        return []
+    shown = ", ".join(slots[:8]) + (f", and {len(slots) - 8} more" if len(slots) > 8 else "")
+    return [
+        Issue(
+            severity="warning",
+            message=(
+                f"{shown}: {'this reel has' if len(slots) == 1 else 'these reels have'} no "
+                "count, so the plan cannot tell whether they hold enough. Look at them before "
+                "starting, or set their counts (Feeders workspace)"
+            ),
+        )
+    ]
+
+
+def _short_refs(items: list[RunItem]) -> str:
+    """The placements a shortage holds up, as the operator names them."""
+    refs = [f"{i.ref}{f' (board {i.copy_id})' if i.copy_id else ''}" for i in items]
+    return ", ".join(refs[:6]) + (f", and {len(refs) - 6} more" if len(refs) > 6 else "")
 
 
 def blocked_issues(items: list[RunItem]) -> list[Issue]:
@@ -706,6 +741,7 @@ def plan_job(
             continue
         loaded.setdefault(a.part_id, []).append((s.slot.id, [s.pick]))
     on_bed: set[str] = set()
+    searched: list[FixedFeederState] = []
     for f in feeders.fixed:
         if f.feeder.part_id is None or not f.feeder.enabled:
             continue
@@ -721,14 +757,7 @@ def plan_job(
                 "sniff_heights in the config to find it by touch)"
             )
         elif f.feeder.pick_height is None and f.feeder.kind == "strip":
-            issues.append(
-                Issue(
-                    severity="warning",
-                    message=f"{f.id} has no pick height: its first pick searches down for "
-                    "its parts' top from 4 mm above the board's height, which is slow; setting "
-                    "the height is quicker",
-                )
-            )
+            searched.append(f)
         if problem:
             issues.append(Issue(severity="warning", message=f"{f.id} is not used: {problem}"))
             continue
@@ -840,6 +869,7 @@ def plan_job(
 
     issues += blocked_issues(items)
     issues += short_reels(items, feeders)
+    issues += uncounted_reels(items, feeders)
 
     def key(i: RunItem) -> str:
         return i.ref + (i.copy_id or "")
@@ -956,18 +986,33 @@ def plan_job(
             issues.append(Issue(severity="warning", message=f.warning))
     # Strips and trays that will run out.
     for f in feeders.fixed:
-        takes = sum(1 for i in items if i.status == "pending" and i.slot_id == f.id)
-        if takes > f.remaining:
+        takes = [i for i in items if i.status == "pending" and i.slot_id == f.id]
+        if len(takes) > f.remaining:
             issues.append(
                 Issue(
                     severity="warning",
+                    shortage=True,
                     message=(
-                        f"{f.id} has {f.remaining} part{'s' if f.remaining != 1 else ''} "
-                        f"left and this job takes {takes}: the run will pause for you to "
-                        "refill it"
+                        f"{f.id} ({f.feeder.label}) has {f.remaining} "
+                        f"part{'s' if f.remaining != 1 else ''} left and this job takes "
+                        f"{len(takes)}, so {_short_refs(takes[f.remaining :])} would wait: "
+                        "refill it before starting, or the run will pause for you to"
                     ),
                 )
             )
+    # Strips whose parts' top is found by touch: one line for all of them.
+    slow = [f.id for f in searched if f.feeder.part_id in used]
+    if slow:
+        issues.append(
+            Issue(
+                severity="warning",
+                message=(
+                    f"{', '.join(slow)} {'has' if len(slow) == 1 else 'have'} no pick height: "
+                    "the first pick from each searches down for its parts' top from 4 mm "
+                    "above the board's height, which is slow; setting the heights is quicker"
+                ),
+            )
+        )
     chosen = choose_fiducials(fiducials)
     if not chosen and result.placements:
         issues.append(
@@ -1011,7 +1056,8 @@ def plan_job(
         items=items,
         parts=sorted(needs.values(), key=lambda n: (n.problem is None, n.part_id or "")),
         fiducials=len(chosen),
-        issues=issues,
+        # Errors first, then what will run out, then the rest, each in the order found.
+        issues=sorted(issues, key=lambda i: (i.severity != "error", not i.shortage)),
         nozzles=[n.id for n in profile.nozzles],
     )
 

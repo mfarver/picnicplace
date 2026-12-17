@@ -19,10 +19,11 @@ import numpy as np
 
 from picnicplace.camera.source import Image
 
-MIN_SCORE = 6.0
+MIN_SCORE = 5.0
 """Pockets are found if their edges are, on average, this many times as sharp as the
-line's median edge. On a real LumenPnP's version 2 feeders, pockets scored 9.0 to 27; on
-the bed beside them, where there is no tape, no place scored over 4.2."""
+line's median edge. On a real LumenPnP's version 2 feeders, pockets scored 5.4 to 27 (the
+lowest: SOT-23-6 parts whose bright leads have sharper edges than their pockets); on the
+bed beside them, where there is no tape, no place scored over 4.2."""
 
 
 @dataclass(frozen=True)

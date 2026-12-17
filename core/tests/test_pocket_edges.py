@@ -53,6 +53,7 @@ def _find(image: Image, pick: tuple[float, float], mm: float, along: float, acro
         ("between", 0.95, 2.45, 1.74),  # 0603 capacitors, the pick between two pockets
         ("paper-0805", 1.40, 2.85, -0.72),  # 0805 resistors in white paper
         ("diode", 1.40, 2.70, 1.46),  # SOD-323 diodes, black in black embossed tape
+        ("sot23-6", 2.90, 3.40, 0.13),  # SOT-23-6, bright leads, the pocket's own edges faint
     ],
 )
 def test_version_2_pockets_found_by_their_edges(

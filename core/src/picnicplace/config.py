@@ -389,6 +389,14 @@ class MachineConfig(_Section):
             "might. A pick checks the part is still held once the vacuum has settled."
         ),
     )
+    sim_misses: dict[str, int] = Field(
+        default_factory=dict[str, int],
+        description=(
+            "Simulator only: how many of its next picks each nozzle comes up from empty, by "
+            "nozzle ID, leaving the part in its pocket, as a tip that stopped short of a part "
+            "sitting lower than the rest did on a real LumenPnP."
+        ),
+    )
     sim_place_shift: dict[str, tuple[float, float]] = Field(
         default_factory=dict[str, tuple[float, float]],
         description=(

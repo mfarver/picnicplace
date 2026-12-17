@@ -352,6 +352,11 @@ class FeederService:
         self._errors: dict[str, str] = {}
         self._scanned = False
         self._pockets: dict[str, PocketCheck] = {}
+        self._retry: dict[str, list[int]] = {}
+        """Strips and trays: pockets a pick came up empty from, to try once more first (the
+        part may still be in it)."""
+        self._retried: dict[str, set[int]] = {}
+        """Strips and trays: pockets given their one more try."""
 
         self._sim = simulated
         self._sim_full: dict[int, bool] = {}
@@ -1266,6 +1271,7 @@ class FeederService:
         self._store.setup.fixed[fixed_id] = feeder
         self._store.save()
         self._sim_fixed_taken[fixed_id] = set(range(feeder.picked))
+        self._forget_retries(fixed_id)
         self._pockets.pop(fixed_id, None)
         self._invalidate()
 
@@ -1287,6 +1293,7 @@ class FeederService:
         self._store.setup.fixed[fixed_id] = f
         self._store.save()
         self._sim_fixed_taken[fixed_id] = set(range(picked))
+        self._forget_retries(fixed_id)
         self._pockets.pop(fixed_id, None)
         self._invalidate()
         return f
@@ -1398,10 +1405,14 @@ class FeederService:
         return board + (part.height if part is not None and part.height is not None else 0.0)
 
     def next_fixed(self, fixed_id: str) -> tuple[int, Point]:
-        """The next part to take from a strip or tray, and where it lies."""
+        """The next part to take from a strip or tray, and where it lies: a pocket given
+        back for one more try (``return_fixed``) first."""
         f = self.fixed(fixed_id)
         if not f.enabled:
             raise FeederError(f"{self.fixed_label(fixed_id)} is turned off")
+        retry = self._retry.get(fixed_id)
+        if retry:
+            return retry[0], f.position(retry[0])
         if f.remaining == 0:
             raise FeederEmptyError(
                 f"{self.fixed_label(fixed_id)} is empty after {f.capacity} parts: refill it "
@@ -1409,13 +1420,36 @@ class FeederService:
             )
         return f.picked, f.position(f.picked)
 
-    def took_fixed(self, fixed_id: str) -> None:
-        """A pick was tried at the next part: whether or not it came up, move past it."""
+    def took_fixed(self, fixed_id: str, index: int | None = None) -> None:
+        """A pick was tried at the next part (``index``, as ``next_fixed`` gave it): whether
+        or not it came up, move past it."""
         f = self.fixed(fixed_id)
-        self._store.setup.fixed[fixed_id] = f.model_copy(update={"picked": f.picked + 1})
-        self._store.save()
+        retry = self._retry.get(fixed_id, [])
+        if index is not None and index in retry:
+            retry.remove(index)  # counted when first tried
+        else:
+            self._store.setup.fixed[fixed_id] = f.model_copy(update={"picked": f.picked + 1})
+            self._store.save()
         self._pockets.pop(fixed_id, None)
         self._invalidate()
+
+    def return_fixed(self, fixed_id: str, index: int) -> bool:
+        """A pick from a strip or tray's pocket came up empty, and the part may still lie
+        in it (a tip that stopped short of it): try that pocket once more before the next.
+        False if it has had its one more try."""
+        retried = self._retried.setdefault(fixed_id, set())
+        if fixed_id not in self._store.setup.fixed or index in retried:
+            return False
+        retried.add(index)
+        self._retry.setdefault(fixed_id, []).append(index)
+        self._retry[fixed_id].sort()
+        self._pockets.pop(fixed_id, None)
+        self._invalidate()
+        return True
+
+    def _forget_retries(self, fixed_id: str) -> None:
+        self._retry.pop(fixed_id, None)
+        self._retried.pop(fixed_id, None)
 
     async def locate_strip_pocket(self, fixed_id: str) -> PocketCheck:
         """Find a strip's next pocket from its sprocket holes. For use inside a machine
@@ -2105,15 +2139,18 @@ class FeederService:
         for fixed_id, f in self._store.setup.fixed.items():
             part = self.fixed_part(f)
             tape = self.tape_of(part)
-            if f.kind != "strip" or f.remaining == 0 or part is None or tape is None:
+            if f.kind != "strip" or part is None or tape is None:
+                continue
+            if f.remaining == 0 and not self._retry.get(fixed_id):
                 continue
             footprint = library.find_footprint(part.footprint_id) if library else None
             taken = self._sim_fixed_taken.setdefault(fixed_id, set(range(f.picked)))
             width = tape.width or 8.0
             pitch = math.hypot(f.step.x, f.step.y) or DEFAULT_PITCH
             line = _pocket_line_for(width)
-            at = f.position(f.picked)
-            length = (f.remaining * pitch + 8) / 0.8
+            first = min([f.picked, *self._retry.get(fixed_id, [])])
+            at = f.position(first)
+            length = ((f.capacity - first) * pitch + 8) / 0.8
             out.append(
                 TapeScene(
                     pick=(at.x + SIM_FIXED_ERROR.x, at.y + SIM_FIXED_ERROR.y),
@@ -2121,7 +2158,7 @@ class FeederService:
                     width=width,
                     pitch=pitch,
                     pocket_line=line,
-                    pick_full=f.picked not in taken,
+                    pick_full=first not in taken,
                     part_rotation=tape.rotation or 0.0,
                     body=(footprint.body.x, footprint.body.y)
                     if footprint is not None and footprint.body is not None
@@ -2134,7 +2171,7 @@ class FeederService:
                     feeder_width=width + 6,
                     feeder_length=length,
                     # Cut half a pocket past its first part (drawn up to 6 mm ahead).
-                    tape_ahead=min(6.0, f.picked * pitch + pitch / 2),
+                    tape_ahead=min(6.0, first * pitch + pitch / 2),
                 )
             )
         return out

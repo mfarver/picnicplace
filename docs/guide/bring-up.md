@@ -497,7 +497,9 @@ nothing searches once more, 1 mm deeper, which covers some of it.
 **Strip holders sit lower than the board.** On that machine, by 0.8 mm. A strip's pick
 height is the nozzle height at the top of its parts: the holder's surface plus the
 part's height, not the board's. Once a strip's first part is found by touch, its height
-is kept.
+is kept. Parts in a strip do not all sit at one height: a pick that comes up empty tries
+the same pocket once more, searching down for the part, before it moves on, so a part
+the tip stopped short of is not left behind.
 
 **Dim frames.** The top camera came set to a short fixed exposure (7.8 ms, no gain), and
 black tape was nearly black in its frames: half the pixels darker than 8 of 255. Its white

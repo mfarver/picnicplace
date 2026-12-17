@@ -65,6 +65,7 @@ from picnicplace.operations import OperationManager
 from picnicplace.schemas import Operation, WireModel
 from picnicplace.simparts import PartShape, SimulatedParts
 from picnicplace.vision.fiducial import Polarity
+from picnicplace.vision.pockets import PocketRhythm
 from picnicplace.vision.tape import holds_part
 
 log = logging.getLogger(__name__)
@@ -91,6 +92,14 @@ RHYTHM_BAND_MM = 0.3
 """...in bands this wide along the line."""
 RHYTHM_MAX_SHIFT_MM = 0.75
 """Holes found by their rhythm may move the pocket no further than this along the tape."""
+POCKET_EDGE_BAND = 0.6
+"""Pockets found by their edges (no sprocket holes in view) are sampled in a band this
+fraction of the part's width across the tape: the pocket's middle, clear of its sides."""
+POCKET_EDGE_SLACK_MM = (0.05, 0.6)
+"""...and taken to be the part's outline along the tape long, plus between these: real
+pockets measured 0.05 to 0.55 mm longer than the library's outline of their parts."""
+POCKET_EDGE_SHORTEST_MM = 0.6
+"""With no part known, pockets are looked for from this long to half a pitch."""
 MIN_HOLES = 2
 """Sprocket holes found as round marks, fewer than this, are looked for again by their
 rims: one hole alone may be something else on the hole line."""
@@ -140,6 +149,9 @@ sprocket holes' line."""
 PHOTON_WINDOW = (-7.7, 4.8, -5.5, 1.75)
 """A Photon feeder's pick window, from Opulo's design: along the feed from the pick
 location, and across from the sprocket holes' line (toward the holes positive)."""
+PHOTON_V2_WINDOW_EDGE = -1.0
+"""A version 2 Photon feeder's window stops this far short of the sprocket holes' line
+(across, toward the holes positive): it covers the holes."""
 
 PHOTON_ACROSS = (-11.5, 3.5)
 """A Photon feeder's sides, across from the sprocket holes' line."""
@@ -341,7 +353,8 @@ class FeederService:
         fiducial puts them (mm along the feed, across toward the sprocket holes), by slot
         ID: a feeder built a little differently, or one tooth off."""
         self.sim_no_fiducials: set[str] = set()
-        """Simulated feeders with no fiducial (a version 2 Photon feeder), by slot ID."""
+        """Simulated feeders with no fiducial (a version 2 Photon feeder), by slot ID: their
+        window covers the sprocket holes too."""
         self.sim_empty_pockets: dict[str, int] = {}
         """Simulated feeders: how many empty pockets (a reel's leader) still come to each
         slot's pick location, by slot ID, the one there now first."""
@@ -1530,6 +1543,8 @@ class FeederService:
             look_across=line,
             body=self._paper_body(self.fixed_part(f)),
             look_again=_toward_middle(f, index, pitch),
+            by_edges=True,
+            outline=self._outline(self.fixed_part(f)),
         )
         check = self._with_outline(check, self.fixed_part(f), direction)
         self._pockets[fixed_id] = check
@@ -1668,7 +1683,14 @@ class FeederService:
         body = self._paper_body(part)
         try:
             check = await self._find_pocket(
-                slot.label, self.pick(slot), slot.rotation, line, pitch, body=body
+                slot.label,
+                self.pick(slot),
+                slot.rotation,
+                line,
+                pitch,
+                body=body,
+                by_edges=True,
+                outline=self._outline(part),
             )
             check = self._with_outline(check, part, slot.rotation)
         except FeederError:
@@ -1687,13 +1709,18 @@ class FeederService:
         look_across: float = 0.0,
         body: PartSize | None = None,
         look_again: float = 0.0,
+        by_edges: bool = False,
+        outline: PartSize | None = None,
     ) -> PocketCheck:
         """``look_across``: center the camera this far across the tape from the pick
         location, toward the holes. ``body``: the part's, in paper tape: then whether the
         pocket holds it, and parts lying loose on the tape, are looked at too, and of two
         pockets about as near, the one holding a part is taken. ``look_again``: if fewer
         than two holes are seen, look again this far along the tape (mm, signed): at a
-        strip's end, its last hole may lie past the camera's view of the pocket."""
+        strip's end, its last hole may lie past the camera's view of the pocket.
+        ``by_edges``: if no sprocket holes are seen (a version 2 Photon feeder's window
+        covers them), find the pockets by their edges instead, as long as ``outline`` (the
+        part's, in any tape) says; the check then says ``holes=0``."""
         fix, seen = await self._look_for_holes(pick, rotation, line, pitch, 0.0, look_across)
         if (fix is None or fix.holes < MIN_HOLES) and look_again:
             again, seen_again = await self._look_for_holes(
@@ -1702,7 +1729,29 @@ class FeederService:
             if again is not None and (fix is None or again.holes > fix.holes):
                 fix, seen = again, seen_again
         if fix is None:
-            raise NoSprocketHolesError(f"{label}: no sprocket holes found near the pick location")
+            edges = (
+                await self._pocket_by_edges(pick, rotation, pitch, outline) if by_edges else None
+            )
+            if edges is None:
+                raise NoSprocketHolesError(
+                    f"{label}: no sprocket holes found near the pick location"
+                )
+            along, part = edges, None
+            if body is not None:
+                # Whether the pocket holds a part, and of two about as near, which; not
+                # parts lying loose: without the holes, the feeder's window is not told
+                # from a part's edge.
+                along, part, _ = await self._look_at_tape(
+                    pick, rotation, along, 0.0, line, pitch, body, []
+                )
+            shift = rotate(Point(x=along, y=0.0), rotation)
+            return PocketCheck(
+                at=Point(x=round(pick.x + shift.x, 3), y=round(pick.y + shift.y, 3)),
+                along=round(along, 3),
+                across=0.0,
+                holes=0,
+                part=part,
+            )
         along, part, loose = fix.along, None, []
         if body is not None:
             along, part, loose = await self._look_at_tape(
@@ -1856,6 +1905,56 @@ class FeederService:
             mm_per_px=mm,
         )
         return [hole.along / px_per_mm for hole in holes]
+
+    async def _pocket_by_edges(
+        self, pick: Point, rotation: float, pitch: float, size: PartSize | None
+    ) -> float | None:
+        """The pocket nearest the pick location found by its edges (``find_pocket_rhythm``),
+        with the camera where it is: how far it is along the tape from the pick location,
+        in mm. None if no pockets stand out. ``size``: the part's; unknown, any pocket up
+        to half a pitch long, as for parts on 4 mm pitch up to 1206."""
+        machine = self._machine
+        camera = machine.top_camera()
+        frame = await machine.frame(camera.id, settle=False)
+        image = frame.image
+        h, w = image.shape[:2]
+        mm = camera.field_of_view.x / w
+        here = machine.camera_position()
+
+        def pixel(s: float) -> tuple[float, float]:
+            q = rotate(Point(x=s, y=0.0), rotation)
+            right, down = machine.profile.machine_to_image(
+                pick.x + q.x - here.x, pick.y + q.y - here.y
+            )
+            return w / 2 + right / mm, h / 2 + down / mm
+
+        low, high = POCKET_EDGE_SLACK_MM
+        if size is None:
+            shortest, along, across = POCKET_EDGE_SHORTEST_MM - low, pitch / 2 - high, 1.6
+        elif size.in_tape is None:
+            ox, oy = size.outline
+            shortest, along, across = min(ox, oy), max(ox, oy), min(ox, oy)
+        else:
+            ox, oy = size.outline
+            a = math.radians(size.in_tape)
+            along = abs(ox * math.cos(a)) + abs(oy * math.sin(a))
+            across = abs(ox * math.sin(a)) + abs(oy * math.cos(a))
+            shortest = along
+        (x0, y0), (x1, y1) = pixel(0.0), pixel(1.0)
+        px_per_mm = math.hypot(x1 - x0, y1 - y0)
+        found: PocketRhythm | None = await machine.recorder.vision(
+            "find_pocket_rhythm",
+            image,
+            (x0, y0),
+            math.degrees(math.atan2(y1 - y0, x1 - x0)),
+            pitch * px_per_mm,
+            ((shortest + low) * px_per_mm, (along + high) * px_per_mm),
+            POCKET_EDGE_BAND * across * px_per_mm,
+            camera=camera.id,
+            position=dict(machine.driver.position),
+            mm_per_px=mm,
+        )
+        return None if found is None else found.along / px_per_mm
 
     async def _look_at_tape(
         self,
@@ -2188,7 +2287,12 @@ class FeederService:
                         PHOTON_WINDOW[0],
                         PHOTON_WINDOW[1],
                         PHOTON_WINDOW[2] + line,
-                        PHOTON_WINDOW[3] + line,
+                        (
+                            PHOTON_V2_WINDOW_EDGE
+                            if slot.id in self.sim_no_fiducials
+                            else PHOTON_WINDOW[3]
+                        )
+                        + line,
                     ),
                     feeder_width=bank.width,
                     feeder_length=bank.length,

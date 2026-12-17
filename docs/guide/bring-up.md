@@ -272,7 +272,10 @@ effect at once. The reset button next to one forgets it.
       the middle of the window, not the last one before the edge the tape leaves by,
       where a part may catch on its way up. The taught location belongs to the feeder in
       the slot: a run picks there without looking for a fiducial, and **Calibrate** keeps
-      it. Move the feeder to another slot and teach it again.
+      it. Move the feeder to another slot and teach it again. Its window covers the
+      sprocket holes, so **Find pocket** finds the pocket by its edges instead, and with
+      **auto** pick correction every pick from it looks first, feeding the tape on when
+      the feeder stopped it short.
 - [ ] Feed a few times, then **Find pocket**. It finds the sprocket holes and centers the
       camera on the next part's pocket. In paper tape, with the part's footprint body in
       the library, it also says whether the pocket holds a part, and sees parts lying

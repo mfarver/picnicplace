@@ -21,6 +21,11 @@ from picnicplace.simparts import PlacedPart
 from tests.conftest import Session, connect, fast_config, put_taped
 
 
+async def no_edges(*args: Any, **kwargs: Any) -> None:
+    """No pockets found by their edges either: the tape shows nothing to go by."""
+    return None
+
+
 @pytest.fixture
 def lumen() -> Iterator[TestClient]:
     config = fast_config(machine={"profile": "lumenpnp-v4.1", "sim_home_error": (0.3, -0.2)})
@@ -443,6 +448,7 @@ def test_tape_whose_sprocket_holes_cannot_be_seen_is_picked_where_the_setup_says
         feeders = lumen.app.state.ctx.feeders  # type: ignore[attr-defined]
         monkeypatch.setattr(feeders, "_holes_by_rhythm", no_circles)
         monkeypatch.setattr(feeders, "_holes_by_shape", no_circles)
+        monkeypatch.setattr(feeders, "_pocket_by_edges", no_edges)
         body = {
             "slot_id": "1",
             "nozzle_id": "N1",

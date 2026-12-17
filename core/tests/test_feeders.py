@@ -33,6 +33,11 @@ from tests.conftest import Session, connect, fast_config, put_taped
 # --- Protocol ------------------------------------------------------------------------
 
 
+async def no_edges(*args: Any, **kwargs: Any) -> None:
+    """No pockets found by their edges either: the tape shows nothing to go by."""
+    return None
+
+
 def test_checksum_matches_the_protocol_description() -> None:
     # The GET_FEEDER_ID example in Opulo's protocol description: checksum 0xC0.
     assert crc8(bytes([0x02, 0x00, 0x07, 0x01, 0x01])) == 0xC0
@@ -604,6 +609,7 @@ def test_a_rhythm_may_only_nudge_the_pocket(
         monkeypatch.setattr(feeders, "_holes_by_shape", nothing)
         monkeypatch.setattr(machine, "locate_rims", nothing)
         monkeypatch.setattr(feeders, "_holes_by_rhythm", off_by_1mm)
+        monkeypatch.setattr(feeders, "_pocket_by_edges", no_edges)
         succeeded(s.wait(s.post("/api/v1/feeders/scan")))
         op = s.wait(s.post("/api/v1/feeders/slots/26/pocket"))
         assert op["status"] == "failed" and "no sprocket holes found" in op["error"], op
@@ -639,6 +645,7 @@ def test_one_rim_alone_is_not_taken_for_a_hole(
         feeders = lumen.app.state.ctx.feeders  # type: ignore[attr-defined]
         monkeypatch.setattr(feeders, "_holes_by_shape", no_marks)
         monkeypatch.setattr(feeders, "_holes_by_rhythm", no_rhythm)
+        monkeypatch.setattr(feeders, "_pocket_by_edges", no_edges)
         op = s.wait(s.post("/api/v1/feeders/slots/26/pocket"))
         assert op["status"] == "failed"
         assert "no sprocket holes found" in op["error"]

@@ -673,14 +673,19 @@ correction. Implementations:
     its fiducial, by its ID, and every fix after keeps it. A version 2 Photon feeder (a
     window over its tape) has no fiducial: its pick location, taught over a pocket for the
     feeder in the slot, is used as taught. Picks with no correction ("off") skip this.
+    Its window also covers the sprocket holes, and its feeds may stop short (on a real
+    LumenPnP, 1.4 to 2.0 mm, at times with the part still under the cover film; a quarter
+    of its blind picks came up empty, against 2.5% for version 1 feeders), so **auto**
+    looks with the top camera at every pick from it, and finds the pocket by its edges
+    (below).
   - The **auto** pick correction finds the pocket from the sprocket holes on that first
     pick (and while nothing is learned of a feeder), then keeps picks centered with the
     bottom camera. It goes back to the top camera for the next pick after an empty pick
     (the vacuum said no part was held) or a part the bottom camera could not find, and
     for the next three after a part sat more than 0.3 mm off the nozzle's center (a
     feeder stepping unevenly, which learning cannot follow); the top camera's picks keep
-    teaching the bottom camera meanwhile. Trays, with no sprocket holes, always use the
-    bottom camera.
+    teaching the bottom camera meanwhile. A version 2 Photon feeder's picks always use the
+    top camera. Trays, with no sprocket holes, always use the bottom camera.
   - Feeders do not step exactly and their errors add up, so the pick pocket can be found
     at pick time from the tape's sprocket holes: EIA-481 fixes each pocket's place
     relative to them (2 mm along the tape, F across). Errors over 2 mm along the tape
@@ -717,7 +722,19 @@ correction. Implementations:
     20 levels (of 255) darker than the tape halfway to the next is a hole, if the holes
     found are about as dark as one another and clear of how much the line's brightness
     varies elsewhere (a holder's machined rail darkened twice a pitch apart). As the
-    weakest evidence, it may move the pocket no more than 0.75 mm. That finds holes half covered by a strip
+    weakest evidence, it may move the pocket no more than 0.75 mm. With no holes found at
+    all (a version 2 Photon feeder's window covers them), the pockets are found by their
+    own edges: along the pocket line, the place and length that put a sharp edge at both
+    ends of every pocket in view, a pitch apart, the length looked for only from the part's
+    outline along the tape plus 0.05 to 0.6 mm (the land between pockets is edged the same
+    way, and is the pitch less a pocket long), and taken if those edges are on average six
+    times as sharp as the line's median edge (on a real machine's version 2 feeders 9 to 27;
+    on the bed beside them under 4.3). On paper tape whose holes show, it agreed with them
+    within 0.12 mm. A pocket so found more than 1 mm from the pick location is fed to it
+    (the feeder moves its tape the rest of the way, to a tenth of a millimeter), not picked
+    where it is: toward the window's ends the cover film or the window's edge may lie over
+    the part. Parts lying loose are not looked for there: without the holes, the window's
+    edge is not told from a part's. That finds holes half covered by a strip
     holder's rail (two real strips), but only along the tape: across, the pocket stays
     where the strip was taught. A strip's first and last parts must be taught the way its
     tape feeds (the first is the part a feeder would bring to the pick first), which puts

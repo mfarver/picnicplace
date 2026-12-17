@@ -285,6 +285,15 @@ class FeederSetup(_Model):
             "frame. Replaces the profile's value."
         ),
     )
+    pick_offsets: dict[str, Point] = Field(
+        default_factory=dict[str, Point],
+        description=(
+            "By feeder ID: how far that feeder's pick location is from where its fiducial "
+            "puts it, in the tape's frame (mm along the feed, and across), taught over its "
+            "pocket. Kept with the feeder, wherever it goes, and kept when its slot is "
+            "calibrated from its fiducial again."
+        ),
+    )
     rails: dict[str, RailCalibration] = Field(
         default_factory=dict[str, RailCalibration], description="By feeder bank ID."
     )

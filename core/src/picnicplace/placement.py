@@ -128,6 +128,11 @@ than this off the nozzle's center sends the next picks from its feeder to the to
 AUTO_LOOKS = 3
 """How many picks then look with the top camera first, before trying the bottom camera's
 correction again (the top camera's picks keep teaching it meanwhile)."""
+EDGE_POCKET_SHIFT_MM = 1.0
+"""A pocket found by its edges (no sprocket holes in view: a version 2 Photon feeder) up
+to this far from the pick location is picked where it is; one further off is fed to the
+pick location. On a real machine those feeders stopped 1.4 to 2.0 mm off, at times with
+the part still under the cover film."""
 SPECK_FRACTION = 0.25
 """Bottom vision leaves out bright specks smaller than this fraction of the part's
 smallest pad, such as a wound inductor's wire ends."""
@@ -626,20 +631,37 @@ class PlacementService:
                 found += " (no sprocket holes seen: picked where the feeder's setup says)"
         if check is not None:
             self._check_loose(slot.label, check)
+            if check.holes == 0 and abs(check.along) > EDGE_POCKET_SHIFT_MM:
+                # No sprocket holes to go by (a version 2 Photon feeder's window covers
+                # them): its tape stopped short of the pick location, or past it. Feed on
+                # to bring the next pocket to it, rather than pick toward the window's
+                # ends, where the cover film or the window's edge may lie over the part.
+                pitch = self._feeders.feed_distance(slot)
+                behind = -check.along if check.along < 0 else pitch - check.along
+                behind = round(behind, 1)
+                check_along = check.along
+                unanswered = await self._feed(slot, distance=behind) or unanswered
+                check = await self._feeders.locate_pocket(slot)
+                self._check_loose(slot.label, check)
+                fed = (
+                    f" (fed {behind:g} mm more: the feeder had stopped its pocket "
+                    f"{check_along:+.2f} mm off the pick location)"
+                )
             if check.part is False:
                 # An empty pocket: feed once and look again.
                 unanswered = await self._feed(slot) or unanswered
                 check = await self._feeders.locate_pocket(slot)
                 self._check_loose(slot.label, check)
-                fed = " (fed once past an empty pocket)"
+                fed += " (fed once past an empty pocket)"
                 if check.part is False:
                     # Seen empty twice: a part the camera cannot tell from an empty pocket
                     # (a gray ceramic capacitor in paper tape looks like one), or the reel's
                     # empty leader. The vacuum tells which: a pick that comes up empty is
                     # tried again, and after its tries pauses the run.
-                    fed = (
+                    fed = fed.replace(
+                        " (fed once past an empty pocket)",
                         " (fed once past an empty pocket; the next looked empty too, and was "
-                        "tried anyway)"
+                        "tried anyway)",
                     )
             at = check.at
             found = f" (pocket {check.along:+.2f} mm along, {check.across:+.2f} mm across)"
@@ -668,14 +690,17 @@ class PlacementService:
         return f"{nozzle.id} picked {what} from {slot.label}{fed}{found}{top}{why}{note}."
 
     async def _feed(
-        self, slot: Slot, meanwhile: Callable[[], Awaitable[None]] | None = None
+        self,
+        slot: Slot,
+        meanwhile: Callable[[], Awaitable[None]] | None = None,
+        distance: float | None = None,
     ) -> str:
         """Feed a slot before a pick, doing ``meanwhile`` (the head's travel) while the tape
         moves. A feed the feeder does not answer goes on all the same, saying so: the reply
         may have been lost though the tape moved, and the pocket check and the pick tell
         whether there is a part. Any other feeder error stops it."""
         try:
-            await self._feeders.feed(slot, meanwhile=meanwhile)
+            await self._feeders.feed(slot, distance, meanwhile=meanwhile)
         except FeedNotAnsweredError as e:
             log.warning("%s: %s; picking all the same", slot.label, e)
             return f"the feeder did not answer its feed ({e})"
@@ -765,6 +790,13 @@ class PlacementService:
             return correction, ""
         if first:
             return "top", " (auto: top camera, the first pick from it in this run)"
+        if not self._feeders.is_fixed(source_id) and self._feeders.taught_for_feeder(
+            self._feeders.slot(source_id)
+        ):
+            # A version 2 Photon feeder: no fiducial, and its window covers the sprocket
+            # holes, so nothing else catches a feed that stops short (on a real machine, a
+            # quarter of its picks came up empty when picked blind).
+            return "top", " (auto: top camera, its feeder has no fiducial: looked every pick)"
         if self._feeders.learned(source_id) is None:
             return "top", " (auto: top camera, nothing learned of it yet)"
         looks, why = self._look.get(source_id, (0, ""))

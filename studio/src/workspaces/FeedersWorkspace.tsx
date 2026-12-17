@@ -786,6 +786,13 @@ function SlotDetail(p: DetailProps) {
             : "nominal, from the machine profile"}
         </span>
       </p>
+      {slot.pick_offset && (
+        <p className="text-muted">
+          This feeder's own offset, taught over its pocket: {fmt(slot.pick_offset.x)} mm along
+          the feed and {fmt(slot.pick_offset.y)} mm across from where its fiducial puts the
+          pocket. It stays with the feeder when its fiducial is found again.
+        </p>
+      )}
       {slot.pocket && (
         <p className="text-muted">
           Last pocket check: {fmt(slot.pocket.along)} mm along the feed,{" "}
@@ -815,7 +822,9 @@ function SlotDetail(p: DetailProps) {
       <p className="text-muted note">
         <strong>Find pocket</strong> looks for the tape's sprocket holes and centers the camera on
         the pocket they put the next part in. <strong>Pick is here</strong> teaches the pick
-        location at the camera's center: jog it over the pocket first.
+        location at the camera's center: jog it over the pocket first. Once the slot is
+        calibrated from its feeder's fiducial, it teaches that feeder's own offset, which stays
+        with the feeder.
       </p>
 
       <h3 className="detail-heading">Feeder fiducial</h3>

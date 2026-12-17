@@ -26,7 +26,7 @@ from picnicplace.feeders.service import (
 )
 from picnicplace.feeders.sim import SimulatedPhotonBus, simulated_uuid
 from picnicplace.library import Footprint, Pad, Part, Size
-from picnicplace.machine.errors import FeederError
+from picnicplace.machine.errors import FeederError, FeedNotAnsweredError
 from picnicplace.machine.profile import Point
 from tests.conftest import Session, connect, fast_config, put_taped
 
@@ -123,6 +123,55 @@ def test_a_feed_runs_the_heads_travel_while_the_tape_moves() -> None:
         assert events[:2] == ["MOVE_FEED_FORWARD", "travel"]
         assert events[-1] == "MOVE_FEED_STATUS"
         assert sim.feeders[3].fed_mm == pytest.approx(8.0)
+
+    asyncio.run(scenario())
+
+
+def test_a_late_reply_is_not_taken_for_the_next() -> None:
+    """On a real LumenPnP a feeder's reply sometimes came too late for its request and was
+    read as the answer to the next one. A late answer to a poll is asked again; a late
+    answer in place of the feed command's own goes on as a feed not answered, for the
+    camera and the vacuum to judge."""
+
+    async def scenario() -> None:
+        bus, sim = bus_with(3, step_scale=1.0)
+        await bus.initialize(3, format_uuid(simulated_uuid(3)))
+        answer = sim.handle
+        held: list[bytes] = []
+        late: set[str] = set()
+
+        def lagging(raw: bytes) -> bytes | None:
+            name = Command(Packet.decode(raw).payload[0]).name
+            reply = answer(raw)
+            if held:
+                return held.pop()
+            if name in late and reply is not None:
+                late.discard(name)
+                held.append(reply)
+                return None
+            return reply
+
+        sim.handle = lagging  # type: ignore[method-assign]
+
+        # A poll's "done" comes one poll late: the feed finishes all the same.
+        late.add("MOVE_FEED_STATUS")
+        await bus.feed(3, 4)
+        assert sim.feeders[3].fed_mm == pytest.approx(4.0)
+        assert not held
+
+        # The feed command's reply is held back, so the poll that follows the next feed
+        # command reads it: that feed is not known to have been taken.
+        late.add("MOVE_FEED_FORWARD")
+        with pytest.raises(FeedNotAnsweredError):
+            await bus.feed(3, 4)
+        with pytest.raises(FeedNotAnsweredError, match="answered an earlier request"):
+            await bus.feed(3, 4)
+        held.clear()
+        # The bus is in step again, once the feeder has finished the moves it took.
+        await asyncio.sleep(0.2)
+        before = sim.feeders[3].fed_mm
+        await bus.feed(3, 4)
+        assert sim.feeders[3].fed_mm == pytest.approx(before + 4.0)
 
     asyncio.run(scenario())
 

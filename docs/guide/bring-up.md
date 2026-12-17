@@ -568,7 +568,9 @@ go to only one. A tip that never manages to pick a part is found out in the run 
 out for that part from then on.
 
 **A feeder that stops answering.** A feed the feeder does not answer goes on, and the
-camera and the vacuum tell whether there was a part. If its picks keep failing, look at
+camera and the vacuum tell whether there was a part. So does one whose answer comes so late
+it is read as the answer to the next packet: the log says the slot "answered an earlier
+request". If its picks keep failing, look at
 the feeder: on that board the metal splice joining a reel's leader to its tape had been
 drawn into one and jammed it. Clear it, or cut the tape past the splice. Parts can also be
 moved to a strip on the bed, and the run takes them from there after the core restarts.

@@ -682,7 +682,10 @@ correction. Implementations:
     relative to them (2 mm along the tape, F across). Errors over 2 mm along the tape
     cannot be told from the next pocket. A feed the feeder does not answer (on a busy bus a
     reply can be lost though the tape moved) does not stop the pick: the pocket check and the
-    vacuum tell, and only a pick that then fails says the feeder did not answer. A sniff for a
+    vacuum tell, and only a pick that then fails says the feeder did not answer. A reply
+    can also come late, and be read as the answer to the feeder's next packet (about once a
+    board on a real LumenPnP): a late answer to a poll is asked again, and one read in place
+    of a feed's own answer goes on as a feed not answered. A sniff for a
     part's top that finds nothing searches once more, 1 mm further down (a real LumenPnP's
     feeder rails were 0.6 to 0.9 mm lower at one end). Holes are looked for as faint round
     marks: in each pixel's brightest channel, not gray (under a real LumenPnP's blue top

@@ -766,8 +766,11 @@ correction. Implementations:
   a tray), supported. Each is kept in the feeder setup by ID (T1, T2, ...) with its
   part, the first part's location, the step along a row and from row to row, the
   number of parts and rows, a pick height, and how many parts have been taken. Parts
-  are taken along each row, then row by row; every pick, taken or not, moves on to the
-  next part. The first part, the end of the first row, and the last part are taught
+  are taken along each row, then row by row; every pick moves on to the next part, but
+  one the vacuum says came up empty gives its pocket one more try first: the part may
+  still lie in it (on a real LumenPnP, a tip had stopped short of a part sitting lower
+  than the rest), and the try looks with the top camera and searches down for the part's
+  top. A pocket the camera sees empty, or a second empty pick, moves on. The first part, the end of the first row, and the last part are taught
   with the top camera; on a strip whose tape's pitch is known, the first and last
   parts also give the number of parts. A strip's parts take their angle from the part's tape, and its
   next pocket can be found from its sprocket holes (the camera looks at the holes, since

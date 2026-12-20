@@ -10,7 +10,7 @@ from picnicplace.api.context import Context, get_client_id, require, require_con
 from picnicplace.api.fingerprint import api_fingerprint
 from picnicplace.auth import Permission
 from picnicplace.machine.bottom_camera import start_bottom_camera_calibration
-from picnicplace.machine.errors import NotHomedError
+from picnicplace.machine.errors import InvalidTargetError, NotHomedError
 from picnicplace.machine.local import LocalProfileState, LocationKind
 from picnicplace.machine.nozzle_offsets import start_nozzle_offset_calibration
 from picnicplace.machine.profile import KeepOut, LightColor, MachineProfile, Point
@@ -121,12 +121,18 @@ async def update_local_profile(ctx: Context, body: LocalProfileUpdate) -> LocalP
 )
 async def set_location(ctx: Context, kind: LocationKind, body: LocationRequest) -> MachineProfile:
     """Set this machine's discard, park or paper pad location, by default to where the top
-    camera is looking. It takes effect at once, and is kept in the local profile."""
+    camera is looking. It takes effect at once, and is kept in the local profile. A discard
+    location must be where every nozzle can reach."""
     position = body.position
     if position is None:
         if not ctx.machine.state.homed:
             raise NotHomedError("home the machine first, so the camera's position is known")
         position = ctx.machine.camera_position()
+    if kind == "discard" and (far := ctx.machine.profile.out_of_reach(position.x, position.y)):
+        raise InvalidTargetError(
+            f"not every nozzle can reach X {position.x:.1f}, Y {position.y:.1f} to drop a "
+            f"part there ({far}): put the discard tray where they all reach, and set it again"
+        )
     ctx.local_profile.set_location(kind, position.x, position.y, body.label)
     return ctx.machine.profile
 

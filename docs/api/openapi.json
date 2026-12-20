@@ -14332,7 +14332,7 @@
         ]
       },
       "put": {
-        "description": "Set this machine's discard, park or paper pad location, by default to where the top\ncamera is looking. It takes effect at once, and is kept in the local profile.",
+        "description": "Set this machine's discard, park or paper pad location, by default to where the top\ncamera is looking. It takes effect at once, and is kept in the local profile. A discard\nlocation must be where every nozzle can reach.",
         "operationId": "set_location_api_v1_machine_locations__kind__put",
         "parameters": [
           {

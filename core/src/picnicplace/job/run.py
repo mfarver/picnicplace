@@ -744,6 +744,18 @@ def plan_job(
                 "click Set discard here)",
             )
         )
+    for loc in profile.locations:
+        if loc.kind == "discard" and (far := profile.out_of_reach(loc.position.x, loc.position.y)):
+            issues.append(
+                Issue(
+                    severity="warning",
+                    message=f"the {loc.label.lower()} location (X {loc.position.x:.1f}, "
+                    f"Y {loc.position.y:.1f}) is out of some nozzles' reach ({far}): a part "
+                    "one of them must throw away pauses the run instead. Set the discard "
+                    "location where every nozzle reaches (Calibration panel, Machine "
+                    "workspace)",
+                )
+            )
     if feeders.restored:
         issues.append(
             Issue(

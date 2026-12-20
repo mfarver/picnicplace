@@ -639,6 +639,16 @@ class MachineProfile(ProfileModel):
             for n in self.nozzles
         }
 
+    def out_of_reach(self, x: float, y: float) -> str | None:
+        """Which nozzles cannot be put over (``x``, ``y``), and the X and Y each reaches,
+        for a message ("N1 reaches X 0.0 to 409.2, Y ..."); None if every nozzle can."""
+        far = [
+            f"{nid} reaches X {r.x_min:.1f} to {r.x_max:.1f}, Y {r.y_min:.1f} to {r.y_max:.1f}"
+            for nid, r in self.nozzle_reach.items()
+            if not (r.x_min <= x <= r.x_max and r.y_min <= y <= r.y_max)
+        ]
+        return "; ".join(far) or None
+
     @property
     def bed_area(self) -> Rect | None:
         """Where boards can be mounted at all: around the staging plates, or the work

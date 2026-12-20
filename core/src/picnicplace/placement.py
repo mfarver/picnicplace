@@ -567,6 +567,18 @@ class PlacementService:
     async def discard(self, nozzle: Nozzle) -> str:
         """Drop whatever ``nozzle`` holds in the discard bin."""
         bin_ = self._discard_location()
+        reach = self._machine.profile.nozzle_reach.get(nozzle.id)
+        x, y = bin_.position.x, bin_.position.y
+        if reach is not None and not (
+            reach.x_min <= x <= reach.x_max and reach.y_min <= y <= reach.y_max
+        ):
+            raise PlacementError(
+                f"{nozzle.id} cannot reach the {bin_.label.lower()} location at X {x:.1f}, "
+                f"Y {y:.1f}: it reaches X {reach.x_min:.1f} to {reach.x_max:.1f}, "
+                f"Y {reach.y_min:.1f} to {reach.y_max:.1f}. Take the part off {nozzle.id} by "
+                "hand, and set the discard location where every nozzle reaches (Calibration "
+                "panel, Machine workspace)"
+            )
         self._drop_check(nozzle.id)
         await self._machine.move_nozzle_over(nozzle, bin_.position.x, bin_.position.y)
         await self._machine.suction(nozzle, False)

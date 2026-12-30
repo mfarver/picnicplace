@@ -1583,10 +1583,13 @@ class JobRunner:
                     await self._rescan(run)
                 run.message = "finding the board's fiducials"
                 run.current = RunStep(stage="board", action="finding_fiducials")
-                run.fix = await self._find_board(run)
+                fix = await self._find_board(run)
                 found = run.message
                 run.current = RunStep(stage="board", action="measuring_board")
-                run.board_z = await self._measure_board(run, run.fix)
+                run.board_z = await self._measure_board(run, fix)
+                # Kept only once its top is known: if that fails (the board sits high, say),
+                # the operator moves the board, and a resume must find and touch it again.
+                run.fix = fix
                 if run.board_z is not None:
                     found = f"{found}; {run.message}"
                 run.current = None

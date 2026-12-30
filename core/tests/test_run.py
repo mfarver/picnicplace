@@ -463,6 +463,39 @@ def test_the_run_finds_the_boards_top_by_touch() -> None:
         assert check_landed(client, run) == 4
 
 
+def test_a_board_found_too_high_is_measured_again_on_resume() -> None:
+    """The board sits high, so the touch on its fiducial seals at once and the run pauses.
+    The operator seats it, which moves it, and resumes: the run finds the board and its top
+    again. (On a real LumenPnP it went on with where the board had been, and no height, and
+    put four parts beside their pads.)"""
+    config = fast_config(
+        machine={"profile": "lumenpnp-v4.1", "sim_board_height_error": 3.0},
+        presence={"heartbeat_timeout_s": 300.0},
+    )
+    with TestClient(create_app(config)) as client, connect(client) as s:
+        set_up(client, s)
+        op = s.wait(s.post("/api/v1/run/start", {"job_id": "demo", "skip_blocked": True}))
+        assert op["status"] == "failed" and "as soon as it came down" in op["error"], op
+        run = client.get("/api/v1/run").json()
+        assert run["status"] == "paused" and run["placed"] == 0
+        assert run["fix"] is None and run["board_z"] is None
+
+        # Seated: at its proper height, but not quite where it was.
+        config.machine.sim_board_height_error = 0.0
+        runner = client.app.state.ctx.runner  # type: ignore[attr-defined]
+        runner._sim_error = (-0.5, 0.7, -0.4)
+        runner._load_sim_board(runner._job, runner._parts)
+        op = ok(s.wait(s.post("/api/v1/run/resume")))
+        assert op["message"] == "finished: 4 placed, 1 blocked, 3 skipped"
+        run = client.get("/api/v1/run").json()
+        board = load_profile("lumenpnp-v4.1").board_height
+        assert board is not None
+        assert run["board_z"] == pytest.approx(board, abs=0.15)
+        fix = run["fix"]
+        assert (fix["dx"], fix["dy"], fix["angle"]) == pytest.approx((-0.5, 0.7, -0.4), abs=0.05)
+        assert check_landed(client, run) == 4
+
+
 def test_a_run_feeds_past_an_empty_pocket() -> None:
     """Slot 2's reel starts with an empty pocket, as a real reel's leader may. In paper
     tape the top camera sees it empty before a nozzle goes down, and the pick feeds once

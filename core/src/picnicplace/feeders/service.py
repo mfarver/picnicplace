@@ -1735,6 +1735,7 @@ class FeederService:
             if edges is None:
                 raise NoSprocketHolesError(
                     f"{label}: no sprocket holes found near the pick location"
+                    + (", and no pocket found by its edges either" if by_edges else "")
                 )
             along, part = edges, None
             if body is not None:

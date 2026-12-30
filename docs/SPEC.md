@@ -799,6 +799,11 @@ correction. Implementations:
   saturated rectangle, on a real LumenPnP), the outline alone places it, matched to the
   footprint's body or to its pads' extent; a part whose pads are not symmetric then
   takes its way round from the tape, and the message says so.
+  An outline of neither size is tried again with one bright thing beside the part (a
+  reflection) left out. If it still matches neither, but is large enough to be the whole
+  part and lies across the angle it would be placed at, it is not taken for the part: the
+  look fails, as when no part is seen. (On a real LumenPnP an M.2 socket and an electrolytic
+  capacitor that had turned 65° and 48° on the nozzle were placed a quarter turn wrong.)
 - **Ring lights** that are RGB (the LumenPnP's, Marlin's `M150`) take a color and
   brightness: the profile gives the command, the config each camera's color for vision
   (a dimmer light, or a color that tells a part's metal from its body), and

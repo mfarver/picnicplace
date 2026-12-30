@@ -684,7 +684,9 @@ correction. Implementations:
     reply can be lost though the tape moved) does not stop the pick: the pocket check and the
     vacuum tell, and only a pick that then fails says the feeder did not answer. A sniff for a
     part's top that finds nothing searches once more, 1 mm further down (a real LumenPnP's
-    feeder rails were 0.6 to 0.9 mm lower at one end). Holes are looked for as faint round
+    feeder rails were 0.6 to 0.9 mm lower at one end). Later picks go the profile's
+    `pick_press` (0.3 mm on a LumenPnP) below the top it found: with suction on, a light part
+    can jump up to a tip stepping slowly down to it, so its top is found a little high. Holes are looked for as faint round
     marks: in each pixel's brightest channel, not gray (under a real LumenPnP's blue top
     light, gray kept a tenth of the contrast between light tape and its holes), at 29
     threshold levels spread across the frame's own range of brightness (its 1st to 99th

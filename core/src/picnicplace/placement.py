@@ -429,6 +429,9 @@ class PlacementService:
         self.place_press: float | None = None
         """How far to press a part into the board when placing it (mm), from the config;
         None: the profile's."""
+        self.pick_press: float | None = None
+        """How far below a part's top, as found by touch, later picks go (mm), from the
+        config; None: the profile's."""
         self._loads: dict[str, NozzleLoad] = {}
         self._checks: dict[str, _HeldCheck] = {}
         """By nozzle ID, pick vacuum checks still running (``pick`` with ``defer``)."""
@@ -832,7 +835,9 @@ class PlacementService:
                     f"{found - height:+.2f} mm from the setup's height{deeper})"
                 )
             else:
-                await self._take(nozzle, at, height if top is None else top, label, defer)
+                if top is not None:
+                    height = self._pressed(nozzle, top)
+                await self._take(nozzle, at, height, label, defer)
         except MispickError:
             self._missed(source_id)
             raise
@@ -846,6 +851,18 @@ class PlacementService:
             else:
                 self._look[source_id] = (looks - 1, why)
         return note
+
+    def _pressed(self, nozzle: Nozzle, top: float) -> float:
+        """How low to pick a part whose top was found by touch: a little below it, for with
+        suction on a part can jump up to a tip stepping slowly down to it, so its top is
+        found high and a pick that stops there may miss the next one. Never past the bottom
+        of the nozzle's travel."""
+        press = self.pick_press
+        if press is None:
+            press = self._machine.profile.pick_press
+        axis = self._machine.profile.axis(nozzle.z_axis)
+        lowest = (axis.min if nozzle.z_sign == 1 else -axis.max) - nozzle.z_offset
+        return min(top, max(top - press, lowest))
 
     def _learned(self, source_id: str, base: Point) -> tuple[Point, str]:
         """Where to pick with the bottom camera's correction, and a note saying so."""

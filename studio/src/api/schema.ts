@@ -6162,6 +6162,7 @@ export interface components {
             feeder: components["schemas"]["FeederState"] | null;
             learned: components["schemas"]["PickLearning"] | null;
             pick: components["schemas"]["Point"];
+            pick_offset: components["schemas"]["Point"] | null;
             pocket: components["schemas"]["PocketCheck"] | null;
             slot: components["schemas"]["Slot"];
             /** Warning */

@@ -724,8 +724,9 @@ def plan_job(
             issues.append(
                 Issue(
                     severity="warning",
-                    message=f"{f.id} has no pick height: its first pick searches down from "
-                    "safe Z for its parts' top, which is slow; setting the height is quicker",
+                    message=f"{f.id} has no pick height: its first pick searches down for "
+                    "its parts' top from 4 mm above the board's height, which is slow; setting "
+                    "the height is quicker",
                 )
             )
         if problem:
@@ -1779,6 +1780,10 @@ class JobRunner:
         slot = feeders.slot(slot_id)
         if feeders.fiducial_offset(feeders.bank(slot))[0] is None:
             return  # feeders without a known fiducial: picks go where the setup says
+        if feeders.taught_for_feeder(slot):
+            # Taught by eye for this feeder (a version 2 Photon feeder has no fiducial).
+            run.located.append(slot_id)
+            return
         run.message = f"finding the feeder fiducial at {slot.label.lower()}"
         run.current = RunStep(stage="item", action="finding_feeder", index=index)
         moved = await feeders.locate_feeder(slot)

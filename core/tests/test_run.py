@@ -753,6 +753,88 @@ def test_the_first_pick_from_each_feeder_finds_its_fiducial() -> None:
                 assert cal["basis"] == "fiducial" and cal["feeder"] == slot["feeder"]["uuid"]
 
 
+def test_feeders_without_a_fiducial_are_picked_where_taught() -> None:
+    """Version 2 Photon feeders have no fiducial: calibrating says so and how to fix it;
+    once each slot's pick location is taught over its pocket for the feeder in it, a run
+    picks there without looking for a fiducial, and calibrating keeps it."""
+    config = fast_config(
+        machine={"profile": "lumenpnp-v4.1"}, presence={"heartbeat_timeout_s": 300.0}
+    )
+    with TestClient(create_app(config)) as client, connect(client) as s:
+        used = sorted({v[4] for v in PARTS.values()})
+        client.app.state.ctx.feeders.sim_no_fiducials = set(used)  # type: ignore[attr-defined]
+        set_up(client, s, calibrate=False)
+        op = ok(s.wait(s.post("/api/v1/feeders/calibrate", {"slot_ids": used})))
+        assert "Calibrated 0 slots" in op["message"] and "version 2" in op["message"]
+
+        for slot_id in used:
+            ok(s.wait(s.post(f"/api/v1/feeders/slots/{slot_id}/pocket")))
+            pocket = next(
+                x["pocket"]
+                for x in client.get("/api/v1/feeders").json()["slots"]
+                if x["slot"]["id"] == slot_id
+            )
+            assert (
+                s.put(f"/api/v1/feeders/slots/{slot_id}/pick", {"at": pocket["at"]}).status_code
+                == 200
+            )
+        op = ok(s.wait(s.post("/api/v1/feeders/calibrate", {"slot_ids": used})))
+        assert "kept the pick location taught" in op["message"], op["message"]
+
+        op = ok(s.wait(s.post("/api/v1/run/start", {"job_id": "demo", "skip_blocked": True})))
+        assert op["message"] == "finished: 4 placed, 1 blocked, 3 skipped"
+        run = client.get("/api/v1/run").json()
+        assert check_landed(client, run) == 4
+        for slot in client.get("/api/v1/feeders").json()["slots"]:
+            if slot["slot"]["id"] in used:
+                assert slot["calibration"]["basis"] == "taught", slot["slot"]["id"]
+
+
+def test_feeders_without_a_fiducial_that_stop_short_are_fed_on() -> None:
+    """A version 2 Photon feeder's window covers its sprocket holes, and its feeds may stop
+    short: taught, then its tape 1.7 mm short of the pick location (too far for the pick
+    to take the part), a run looks at every pick, finds the pocket by its edges, and feeds
+    it on to the pick location: every part lands where it should."""
+    config = fast_config(
+        machine={"profile": "lumenpnp-v4.1"}, presence={"heartbeat_timeout_s": 300.0}
+    )
+    with TestClient(create_app(config)) as client, connect(client) as s:
+        used = sorted({v[4] for v in PARTS.values()})
+        feeders = client.app.state.ctx.feeders  # type: ignore[attr-defined]
+        feeders.sim_no_fiducials = set(used)
+        set_up(client, s, calibrate=False)
+        for slot_id in used:
+            ok(s.wait(s.post(f"/api/v1/feeders/slots/{slot_id}/pocket")))
+            pocket = next(
+                x["pocket"]
+                for x in client.get("/api/v1/feeders").json()["slots"]
+                if x["slot"]["id"] == slot_id
+            )
+            assert pocket["holes"] == 0
+            assert (
+                s.put(f"/api/v1/feeders/slots/{slot_id}/pick", {"at": pocket["at"]}).status_code
+                == 200
+            )
+        for slot_id in used:
+            feeders.sim_pocket_offsets[slot_id] = (-1.7, 0.0)
+        sim = feeders._sim  # type: ignore[attr-defined]
+        before = {a: f.fed_mm for a, f in sim.feeders.items()}
+
+        op = ok(s.wait(s.post("/api/v1/run/start", {"job_id": "demo", "skip_blocked": True})))
+        assert op["message"] == "finished: 4 placed, 1 blocked, 3 skipped"
+        run = client.get("/api/v1/run").json()
+        assert check_landed(client, run) == 4
+        # Fed on to the pick location, not picked 1.7 mm back toward the cover film.
+        slots = {x["slot"]["id"]: x for x in client.get("/api/v1/feeders").json()["slots"]}
+        picked = {i["slot_id"] for i in run["plan"]["items"] if i["status"] == "placed"}
+        assert len(picked) == 3
+        for slot_id in picked:
+            address = slots[slot_id]["slot"]["address"]
+            fed = sim.feeders[address].fed_mm - before[address]
+            pitch = PARTS[next(k for k, v in PARTS.items() if v[4] == slot_id)][2]
+            assert math.remainder(fed - 1.7, pitch) == pytest.approx(0.0, abs=0.11), slot_id
+
+
 def test_a_run_follows_feeders_moved_since_planning(lumen: TestClient) -> None:
     """The feeders in slots 2 and 3 trade places (reels and all) after the job is
     planned: the run scans before it starts, picks each part from where it is now, and

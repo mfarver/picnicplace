@@ -65,6 +65,7 @@ from picnicplace.operations import OperationManager
 from picnicplace.schemas import Operation, WireModel
 from picnicplace.simparts import PartShape, SimulatedParts
 from picnicplace.vision.fiducial import Polarity
+from picnicplace.vision.pockets import PocketRhythm
 from picnicplace.vision.tape import holds_part
 
 log = logging.getLogger(__name__)
@@ -91,6 +92,14 @@ RHYTHM_BAND_MM = 0.3
 """...in bands this wide along the line."""
 RHYTHM_MAX_SHIFT_MM = 0.75
 """Holes found by their rhythm may move the pocket no further than this along the tape."""
+POCKET_EDGE_BAND = 0.6
+"""Pockets found by their edges (no sprocket holes in view) are sampled in a band this
+fraction of the part's width across the tape: the pocket's middle, clear of its sides."""
+POCKET_EDGE_SLACK_MM = (0.05, 0.6)
+"""...and taken to be the part's outline along the tape long, plus between these: real
+pockets measured 0.05 to 0.55 mm longer than the library's outline of their parts."""
+POCKET_EDGE_SHORTEST_MM = 0.6
+"""With no part known, pockets are looked for from this long to half a pitch."""
 MIN_HOLES = 2
 """Sprocket holes found as round marks, fewer than this, are looked for again by their
 rims: one hole alone may be something else on the hole line."""
@@ -140,6 +149,9 @@ sprocket holes' line."""
 PHOTON_WINDOW = (-7.7, 4.8, -5.5, 1.75)
 """A Photon feeder's pick window, from Opulo's design: along the feed from the pick
 location, and across from the sprocket holes' line (toward the holes positive)."""
+PHOTON_V2_WINDOW_EDGE = -1.0
+"""A version 2 Photon feeder's window stops this far short of the sprocket holes' line
+(across, toward the holes positive): it covers the holes."""
 
 PHOTON_ACROSS = (-11.5, 3.5)
 """A Photon feeder's sides, across from the sprocket holes' line."""
@@ -223,6 +235,9 @@ class SlotState(WireModel):
     calibration: SlotCalibration | None
     learned: PickLearning | None
     """What the bottom camera has learned of this slot's picks, with its feeder now."""
+    pick_offset: Point | None = None
+    """The feeder's own pick offset, taught over its pocket: how far its pick location
+    is from where its fiducial puts it, in the tape's frame (mm along, across)."""
     feeder: FeederState | None
     error: str | None
     pocket: PocketCheck | None
@@ -333,6 +348,13 @@ class FeederService:
         self.sim_parts_turned: dict[str, float] = {}
         """Simulated feeders: degrees each slot's parts really sit turned in their tape from
         what the library says (a reel of SOT-23s turned 180, say), by slot ID."""
+        self.sim_pocket_offsets: dict[str, tuple[float, float]] = {}
+        """Simulated feeders: how far each slot's pockets really sit from where its feeder's
+        fiducial puts them (mm along the feed, across toward the sprocket holes), by slot
+        ID: a feeder built a little differently, or one tooth off."""
+        self.sim_no_fiducials: set[str] = set()
+        """Simulated feeders with no fiducial (a version 2 Photon feeder), by slot ID: their
+        window covers the sprocket holes too."""
         self.sim_empty_pockets: dict[str, int] = {}
         """Simulated feeders: how many empty pockets (a reel's leader) still come to each
         slot's pick location, by slot ID, the one there now first."""
@@ -408,7 +430,31 @@ class FeederService:
             line, _ = self._pocket_line(slot)
             wider = rotate(Point(x=0, y=_pocket_line_for(PROFILE_TAPE_WIDTH) - line), slot.rotation)
             return Point(x=slot.pick.x + wider.x, y=slot.pick.y + wider.y)
-        return Point(x=slot.pick.x + cal.correction.x, y=slot.pick.y + cal.correction.y)
+        pick = Point(x=slot.pick.x + cal.correction.x, y=slot.pick.y + cal.correction.y)
+        offset = self._pick_offset(slot, cal)
+        if offset is not None:
+            shift = rotate(offset, slot.rotation)
+            pick = Point(x=pick.x + shift.x, y=pick.y + shift.y)
+        return pick
+
+    def taught_for_feeder(self, slot: Slot) -> bool:
+        """Whether the slot's pick location was taught by eye for the feeder in it now: a
+        version 2 Photon feeder has no fiducial, so that is where its picks go."""
+        cal = self.calibration(slot)
+        return (
+            cal is not None
+            and cal.basis == "taught"
+            and cal.feeder is not None
+            and cal.feeder == self._found.get(slot.id)
+        )
+
+    def _pick_offset(self, slot: Slot, cal: SlotCalibration | None) -> Point | None:
+        """The feeder's own pick offset, where its slot is calibrated from its fiducial."""
+        if cal is None or cal.basis != "fiducial" or cal.feeder is None:
+            return None
+        if cal.feeder != self._found.get(slot.id):
+            return None
+        return self._store.setup.pick_offsets.get(cal.feeder)
 
     def state(self) -> FeedersState:
         setup = self._store.setup
@@ -430,6 +476,7 @@ class FeederService:
                     pick=self.pick(slot),
                     calibration=self.calibration(slot),
                     learned=self.learned(slot.id),
+                    pick_offset=self._pick_offset(slot, self.calibration(slot)),
                     feeder=feeder,
                     error=self._errors.get(slot.id),
                     pocket=self._pockets.get(slot.id),
@@ -694,20 +741,43 @@ class FeederService:
         self._invalidate()
 
     def teach_pick(self, slot_id: str, at: Point) -> SlotCalibration:
-        """The pick location is here (the camera was centered over the pocket by eye)."""
+        """The pick location is here (the camera was centered over the pocket by eye).
+
+        Where the slot is calibrated from its feeder's fiducial, what is taught is that
+        feeder's own pick offset from it: kept with the feeder, so finding its fiducial
+        again (as every run does) keeps it. Otherwise the slot's pick location is taught,
+        for the feeder in it now; finding that feeder's fiducial later turns it into the
+        feeder's offset."""
         slot = self.slot(slot_id)
+        setup = self._store.setup
+        feeder = self._found.get(slot.id)
+        cal = self.calibration(slot)
+        setup.learned.pop(slot.id, None)
+        if cal is not None and cal.basis == "fiducial" and cal.feeder is not None:
+            base = Point(x=slot.pick.x + cal.correction.x, y=slot.pick.y + cal.correction.y)
+            setup.pick_offsets[cal.feeder] = _round_point(
+                rotate(Point(x=at.x - base.x, y=at.y - base.y), -slot.rotation)
+            )
+            self._store.save()
+            return cal
         cal = SlotCalibration(
             correction=Point(x=round(at.x - slot.pick.x, 3), y=round(at.y - slot.pick.y, 3)),
             basis="taught",
+            feeder=feeder,
         )
-        self._store.setup.slots[slot.id] = cal
-        self._store.setup.learned.pop(slot.id, None)
+        setup.slots[slot.id] = cal
         self._store.save()
         return cal
 
     def forget_pick(self, slot_id: str) -> None:
-        self._store.setup.slots.pop(self.slot(slot_id).id, None)
-        self._store.setup.learned.pop(slot_id, None)
+        """Back to the slot's nominal pick location, forgetting its feeder's own offset."""
+        slot = self.slot(slot_id)
+        setup = self._store.setup
+        cal = setup.slots.pop(slot.id, None)
+        for feeder in (cal.feeder if cal else None, self._found.get(slot.id)):
+            if feeder is not None:
+                setup.pick_offsets.pop(feeder, None)
+        setup.learned.pop(slot.id, None)
         self._store.save()
 
     # --- Fiducials -----------------------------------------------------------------------
@@ -744,7 +814,16 @@ class FeederService:
             seen = rotate(Point(x=found.x - pick.x, y=found.y - pick.y), -slot.rotation)
             line, _ = self._pocket_line(slot)
             offset = Point(x=round(seen.x, 3), y=round(seen.y - line, 3))
-            self._store.setup.fiducial_offset = offset
+            setup = self._store.setup
+            old, _ = self.fiducial_offset(bank)
+            if old is not None:
+                # A pick location is the fiducial, less this offset, plus the feeder's
+                # own: those taught keep their pick locations (this feeder's comes to 0).
+                for uuid, own in list(setup.pick_offsets.items()):
+                    setup.pick_offsets[uuid] = _round_point(
+                        Point(x=own.x + offset.x - old.x, y=own.y + offset.y - old.y)
+                    )
+            setup.fiducial_offset = offset
             self._store.save()
             taught = slot.id in self._store.setup.slots
             note = "" if taught else " The slot's pick location was not taught: check it."
@@ -774,17 +853,30 @@ class FeederService:
 
         async def work() -> str:
             done: list[str] = []
+            kept: list[str] = []
             failed: list[str] = []
             for slot in targets:
                 try:
                     await self.locate_feeder(slot)
                 except FeederError:
-                    failed.append(slot.label)
+                    if self.taught_for_feeder(slot):
+                        self._errors.pop(slot.id, None)
+                        kept.append(slot.label)
+                    else:
+                        failed.append(slot.label)
                     continue
                 done.append(slot.label)
             message = f"Calibrated {len(done)} slot{'' if len(done) == 1 else 's'}."
+            if kept:
+                message += (
+                    f" No fiducial at {', '.join(kept)}: kept the pick location taught for "
+                    "its feeder."
+                )
             if failed:
-                message += f" No fiducial found at: {', '.join(failed)}."
+                message += (
+                    f" No fiducial found at: {', '.join(failed)}. A version 2 Photon feeder "
+                    "has none: teach its pick location over the pocket."
+                )
             return message
 
         return self._machine.start_task("feeder_calibrate", work)
@@ -816,14 +908,27 @@ class FeederService:
             raise FeederError(
                 f"{slot.label}: its feeder's fiducial was not found near "
                 f"({guess.x:.1f}, {guess.y:.1f}). Check that the feeder is seated, then "
-                "calibrate its slot (or teach its pick location) and resume."
+                "calibrate its slot and resume. A version 2 Photon feeder (with a window over "
+                "the tape) has no fiducial: teach its pick location over the pocket."
             )
         self._errors.pop(slot.id, None)
         pick = Point(x=found.x - turned.x, y=found.y - turned.y)
         feeder = self._found.get(slot.id)
         setup = self._store.setup
         old = setup.slots.get(slot.id)
-        if old is None or old.basis != "fiducial" or old.feeder != feeder:
+        if (
+            old is not None
+            and old.basis == "taught"
+            and feeder is not None
+            and old.feeder in (None, feeder)
+        ):
+            # The pick location taught for this feeder: kept, as its own offset from the
+            # fiducial just found.
+            taught = Point(x=slot.pick.x + old.correction.x, y=slot.pick.y + old.correction.y)
+            setup.pick_offsets[feeder] = _round_point(
+                rotate(Point(x=taught.x - pick.x, y=taught.y - pick.y), -slot.rotation)
+            )
+        elif old is None or old.basis != "fiducial" or old.feeder != feeder:
             # What the bottom camera learned was from another starting point.
             setup.learned.pop(slot.id, None)
         setup.slots[slot.id] = SlotCalibration(
@@ -832,7 +937,8 @@ class FeederService:
             feeder=feeder,
         )
         self._store.save()
-        return math.hypot(pick.x - before.x, pick.y - before.y)
+        after = self.pick(slot)
+        return math.hypot(after.x - before.x, after.y - before.y)
 
     # --- Rails -------------------------------------------------------------------------
 
@@ -1437,6 +1543,8 @@ class FeederService:
             look_across=line,
             body=self._paper_body(self.fixed_part(f)),
             look_again=_toward_middle(f, index, pitch),
+            by_edges=True,
+            outline=self._outline(self.fixed_part(f)),
         )
         check = self._with_outline(check, self.fixed_part(f), direction)
         self._pockets[fixed_id] = check
@@ -1575,7 +1683,14 @@ class FeederService:
         body = self._paper_body(part)
         try:
             check = await self._find_pocket(
-                slot.label, self.pick(slot), slot.rotation, line, pitch, body=body
+                slot.label,
+                self.pick(slot),
+                slot.rotation,
+                line,
+                pitch,
+                body=body,
+                by_edges=True,
+                outline=self._outline(part),
             )
             check = self._with_outline(check, part, slot.rotation)
         except FeederError:
@@ -1594,13 +1709,18 @@ class FeederService:
         look_across: float = 0.0,
         body: PartSize | None = None,
         look_again: float = 0.0,
+        by_edges: bool = False,
+        outline: PartSize | None = None,
     ) -> PocketCheck:
         """``look_across``: center the camera this far across the tape from the pick
         location, toward the holes. ``body``: the part's, in paper tape: then whether the
         pocket holds it, and parts lying loose on the tape, are looked at too, and of two
         pockets about as near, the one holding a part is taken. ``look_again``: if fewer
         than two holes are seen, look again this far along the tape (mm, signed): at a
-        strip's end, its last hole may lie past the camera's view of the pocket."""
+        strip's end, its last hole may lie past the camera's view of the pocket.
+        ``by_edges``: if no sprocket holes are seen (a version 2 Photon feeder's window
+        covers them), find the pockets by their edges instead, as long as ``outline`` (the
+        part's, in any tape) says; the check then says ``holes=0``."""
         fix, seen = await self._look_for_holes(pick, rotation, line, pitch, 0.0, look_across)
         if (fix is None or fix.holes < MIN_HOLES) and look_again:
             again, seen_again = await self._look_for_holes(
@@ -1609,7 +1729,29 @@ class FeederService:
             if again is not None and (fix is None or again.holes > fix.holes):
                 fix, seen = again, seen_again
         if fix is None:
-            raise NoSprocketHolesError(f"{label}: no sprocket holes found near the pick location")
+            edges = (
+                await self._pocket_by_edges(pick, rotation, pitch, outline) if by_edges else None
+            )
+            if edges is None:
+                raise NoSprocketHolesError(
+                    f"{label}: no sprocket holes found near the pick location"
+                )
+            along, part = edges, None
+            if body is not None:
+                # Whether the pocket holds a part, and of two about as near, which; not
+                # parts lying loose: without the holes, the feeder's window is not told
+                # from a part's edge.
+                along, part, _ = await self._look_at_tape(
+                    pick, rotation, along, 0.0, line, pitch, body, []
+                )
+            shift = rotate(Point(x=along, y=0.0), rotation)
+            return PocketCheck(
+                at=Point(x=round(pick.x + shift.x, 3), y=round(pick.y + shift.y, 3)),
+                along=round(along, 3),
+                across=0.0,
+                holes=0,
+                part=part,
+            )
         along, part, loose = fix.along, None, []
         if body is not None:
             along, part, loose = await self._look_at_tape(
@@ -1763,6 +1905,56 @@ class FeederService:
             mm_per_px=mm,
         )
         return [hole.along / px_per_mm for hole in holes]
+
+    async def _pocket_by_edges(
+        self, pick: Point, rotation: float, pitch: float, size: PartSize | None
+    ) -> float | None:
+        """The pocket nearest the pick location found by its edges (``find_pocket_rhythm``),
+        with the camera where it is: how far it is along the tape from the pick location,
+        in mm. None if no pockets stand out. ``size``: the part's; unknown, any pocket up
+        to half a pitch long, as for parts on 4 mm pitch up to 1206."""
+        machine = self._machine
+        camera = machine.top_camera()
+        frame = await machine.frame(camera.id, settle=False)
+        image = frame.image
+        h, w = image.shape[:2]
+        mm = camera.field_of_view.x / w
+        here = machine.camera_position()
+
+        def pixel(s: float) -> tuple[float, float]:
+            q = rotate(Point(x=s, y=0.0), rotation)
+            right, down = machine.profile.machine_to_image(
+                pick.x + q.x - here.x, pick.y + q.y - here.y
+            )
+            return w / 2 + right / mm, h / 2 + down / mm
+
+        low, high = POCKET_EDGE_SLACK_MM
+        if size is None:
+            shortest, along, across = POCKET_EDGE_SHORTEST_MM - low, pitch / 2 - high, 1.6
+        elif size.in_tape is None:
+            ox, oy = size.outline
+            shortest, along, across = min(ox, oy), max(ox, oy), min(ox, oy)
+        else:
+            ox, oy = size.outline
+            a = math.radians(size.in_tape)
+            along = abs(ox * math.cos(a)) + abs(oy * math.sin(a))
+            across = abs(ox * math.sin(a)) + abs(oy * math.cos(a))
+            shortest = along
+        (x0, y0), (x1, y1) = pixel(0.0), pixel(1.0)
+        px_per_mm = math.hypot(x1 - x0, y1 - y0)
+        found: PocketRhythm | None = await machine.recorder.vision(
+            "find_pocket_rhythm",
+            image,
+            (x0, y0),
+            math.degrees(math.atan2(y1 - y0, x1 - x0)),
+            pitch * px_per_mm,
+            ((shortest + low) * px_per_mm, (along + high) * px_per_mm),
+            POCKET_EDGE_BAND * across * px_per_mm,
+            camera=camera.id,
+            position=dict(machine.driver.position),
+            mm_per_px=mm,
+        )
+        return None if found is None else found.along / px_per_mm
 
     async def _look_at_tape(
         self,
@@ -2052,6 +2244,11 @@ class FeederService:
             wider = rotate(Point(x=0, y=_pocket_line_for(PROFILE_TAPE_WIDTH) - line), turn)
             pick = Point(x=pick.x + wider.x, y=pick.y + wider.y)
             fid = rotate(Point(x=offset.x, y=offset.y + line), turn)
+            # The fiducial stays where the feeder is; its pockets may sit off from it.
+            along, across = self.sim_pocket_offsets.get(slot.id, (0.0, 0.0))
+            off = rotate(Point(x=along, y=across), turn)
+            fid = Point(x=fid.x - off.x, y=fid.y - off.y)
+            pick = Point(x=pick.x + off.x, y=pick.y + off.y)
             side = rotate(Point(x=0, y=SIM_FIDUCIAL_MARKS), turn)
             marks = tuple(
                 (pick.x + fid.x + k * side.x, pick.y + fid.y + k * side.y) for k in (-1, 1)
@@ -2079,16 +2276,23 @@ class FeederService:
                     top=bank.pick_height + self.sim_part_height_error + self._sim_rail_rise(slot)
                     if bank.pick_height is not None
                     else None,
-                    fiducial=(pick.x + fid.x, pick.y + fid.y),
+                    fiducial=None
+                    if slot.id in self.sim_no_fiducials
+                    else (pick.x + fid.x, pick.y + fid.y),
                     fiducial_diameter=bank.fiducial_diameter or 1.0,
-                    fiducial_marks=marks,
+                    fiducial_marks=() if slot.id in self.sim_no_fiducials else marks,
                     feeder_ahead=bank.pick_to_front,
                     feeder_center=(PHOTON_ACROSS[0] + PHOTON_ACROSS[1]) / 2 + line,
                     window=(
                         PHOTON_WINDOW[0],
                         PHOTON_WINDOW[1],
                         PHOTON_WINDOW[2] + line,
-                        PHOTON_WINDOW[3] + line,
+                        (
+                            PHOTON_V2_WINDOW_EDGE
+                            if slot.id in self.sim_no_fiducials
+                            else PHOTON_WINDOW[3]
+                        )
+                        + line,
                     ),
                     feeder_width=bank.width,
                     feeder_length=bank.length,
@@ -2166,6 +2370,10 @@ def _is_fixed_id(fixed_id: str) -> bool:
 
 def _fixed_order(fixed_id: str) -> int:
     return int(fixed_id[1:]) if _is_fixed_id(fixed_id) else 1_000_000
+
+
+def _round_point(p: Point) -> Point:
+    return Point(x=round(p.x, 3), y=round(p.y, 3))
 
 
 def _pocket_line_for(width: float) -> float:

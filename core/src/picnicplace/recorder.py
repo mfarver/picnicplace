@@ -49,6 +49,7 @@ from picnicplace.vision.focus import sharpness
 from picnicplace.vision.pads import fit_pads
 from picnicplace.vision.part import find_part
 from picnicplace.vision.placed import find_board_pads, find_placed_chip
+from picnicplace.vision.pockets import find_pocket_rhythm
 from picnicplace.vision.sprockets import find_hole_rhythm, match_holes
 from picnicplace.vision.tape import loose_parts, pocket_darkness, pocket_ends
 from picnicplace.vision.token import find_opening
@@ -64,6 +65,7 @@ VISION_FUNCTIONS: dict[str, Callable[..., Any]] = {
     "find_hole": find_hole,
     "find_rims": find_rims,
     "find_hole_rhythm": find_hole_rhythm,
+    "find_pocket_rhythm": find_pocket_rhythm,
     "match_holes": match_holes,
     "loose_parts": loose_parts,
     "pocket_darkness": pocket_darkness,

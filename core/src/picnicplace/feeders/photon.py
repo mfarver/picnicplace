@@ -39,7 +39,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import IntEnum
 
-from picnicplace.machine.errors import FeederError, FeedNotAnsweredError
+from picnicplace.machine.errors import FeederError, FeedNotAnsweredError, StaleReplyError
 
 log = logging.getLogger(__name__)
 
@@ -177,6 +177,11 @@ class PhotonBus:
         if raw is None:
             return None
         reply = Packet.decode(raw)
+        if reply.to == HOST and reply.packet_id != packet_id and reply.sender == address:
+            raise StaleReplyError(
+                f"slot {address} answered an earlier request (packet {reply.packet_id}, not "
+                f"{packet_id}): {raw.hex().upper()}"
+            )
         if reply.to != HOST or reply.packet_id != packet_id:
             raise FeederError(f"a feeder reply did not match its request: {raw.hex().upper()}")
         if address != BROADCAST and reply.sender != address:
@@ -245,7 +250,12 @@ class PhotonBus:
 
     async def _start_move(self, address: int, command: Command, tenths: int) -> float:
         """Tell a feeder to move its tape; returns how long it says that will take (s)."""
-        reply = await self.request(address, command, bytes([tenths]))
+        try:
+            reply = await self.request(address, command, bytes([tenths]))
+        except StaleReplyError as e:
+            # Its answer to this command may come late in turn: whether the tape moved is
+            # not known, so the pick goes on and the camera and the vacuum tell.
+            raise FeedNotAnsweredError(f"{e}; whether it took the feed is not known") from e
         if reply is None:
             raise FeedNotAnsweredError(f"no feeder answered in slot {address}")
         _check(reply, address)
@@ -256,7 +266,12 @@ class PhotonBus:
         loop = asyncio.get_running_loop()
         while True:
             await asyncio.sleep(self._poll_interval_s)
-            status = await self.request(address, Command.MOVE_FEED_STATUS)
+            try:
+                status = await self.request(address, Command.MOVE_FEED_STATUS)
+            except StaleReplyError as e:
+                # A late answer to an earlier poll: ask again.
+                log.info("%s; asking again", e)
+                status = None
             if status is not None:
                 _check(status, address)
                 return

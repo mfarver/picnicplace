@@ -102,6 +102,39 @@ def find_part(
     return PartBox(u=u, v=v, width=bw + 1, height=bh + 1, angle=angle)
 
 
+MAX_STRAYS = 8
+"""How many bright things, largest first, ``find_part_beside`` tries leaving out."""
+
+
+def find_part_beside(
+    image: Image,
+    search_px: float,
+    bright: int,
+    min_blob_px: float,
+    sizes: list[tuple[float, float]],
+    tolerance: float,
+) -> PartBox | None:
+    """The part when one bright thing beside it (a reflection) is in view too: the box of
+    ``find_part`` with one blob left out, if it then measures one of ``sizes`` (pixels,
+    either way round) within ``tolerance`` (a fraction). None if leaving out no blob does."""
+    mask = metal(image, search_px, bright, min_blob_px)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    blobs = sorted(range(1, count), key=lambda k: -int(stats[k, cv2.CC_STAT_AREA]))
+    best: tuple[float, PartBox] | None = None
+    for blob in blobs[:MAX_STRAYS]:
+        rest = np.where(labels == blob, 0, mask).astype(np.uint8)
+        if cv2.countNonZero(rest) < MIN_PIXELS:
+            continue
+        (u, v), (bw, bh), angle = cv2.minAreaRect(cv2.findNonZero(rest))
+        box = PartBox(u=u, v=v, width=bw + 1, height=bh + 1, angle=angle)
+        seen = sorted((box.width, box.height))
+        for size in sizes:
+            off = max(abs(m / e - 1) for m, e in zip(seen, sorted(size), strict=True))
+            if off <= tolerance and (best is None or off < best[0]):
+                best = off, box
+    return best[1] if best is not None else None
+
+
 BRIGHT_PERCENTILE = 99.5
 """How bright a part looks: this percentile of the gray levels about the nozzle, not the
 very brightest pixel (a glint)."""

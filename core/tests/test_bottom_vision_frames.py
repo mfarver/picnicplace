@@ -20,12 +20,17 @@ from picnicplace.machine.bottom_camera import (
 )
 from picnicplace.machine.datum_board import DATUM_MARKS, board_turn
 from picnicplace.machine.profile import Point
-from picnicplace.placement import SPECK_FRACTION, outline_matched, symmetric_half_turn
+from picnicplace.placement import (
+    SIZE_TOLERANCE,
+    SPECK_FRACTION,
+    outline_matched,
+    symmetric_half_turn,
+)
 from picnicplace.recorder import VISION_FUNCTIONS
 from picnicplace.vision.fiducial import find_circles, find_hole
 from picnicplace.vision.focus import sharpness
 from picnicplace.vision.pads import PadRect, fit_pads
-from picnicplace.vision.part import BRIGHT, find_part
+from picnicplace.vision.part import BRIGHT, find_part, find_part_beside
 
 FRAMES = Path(__file__).parent / "data" / "vision"
 
@@ -107,6 +112,27 @@ def test_a_soic_seen_by_its_leads_is_matched_to_its_pads_not_its_body() -> None:
     assert math.remainder(long_side, 180) == pytest.approx(0, abs=3)
     outline, about_body = outline_matched(measured, Size(x=3.9, y=4.9), Point(x=6.9, y=4.41))
     assert outline == Point(x=6.9, y=4.41) and not about_body
+
+
+def test_a_reflection_beside_a_part_is_left_out_of_its_outline() -> None:
+    """A real M.2 socket (21.9 x 10.4 mm), turned about 65 degrees on a LumenPnP's N08 tip,
+    with a white reflection beside it: boxed together they match no outline, which took the
+    socket's long side for its short one and placed it a quarter turn wrong (2026-12-30)."""
+    mm = 0.0345279815
+    image = _frame("lumenpnp-bottom-m2-reflection.webp")
+    box = find_part(image, 430.2, 124, 99.03)
+    assert box is not None
+    body, pads = Size(x=21.895, y=10.417), Point(x=21.894, y=9.099)
+    assert outline_matched((box.width * mm, box.height * mm), body, pads) == (None, False)
+    sizes = [(body.x / mm, body.y / mm), (pads.x / mm, pads.y / mm)]
+    alone = find_part_beside(image, 430.2, 124, 99.03, sizes, SIZE_TOLERANCE)
+    assert alone is not None
+    outline, _ = outline_matched((alone.width * mm, alone.height * mm), body, pads)
+    assert outline is not None
+    long_side = alone.angle if alone.width >= alone.height else alone.angle + 90
+    assert math.remainder(long_side - 65, 180) == pytest.approx(0, abs=5)
+    # With the wrong sizes, leaving out no one thing makes it a match.
+    assert find_part_beside(image, 430.2, 124, 99.03, [(300, 300)], SIZE_TOLERANCE) is None
 
 
 def test_a_sot23s_pads_are_not_the_same_turned_half_way() -> None:

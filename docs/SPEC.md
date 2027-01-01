@@ -638,6 +638,17 @@ correction. Implementations:
     motherboard's serial link, which a move holds only as it should be ending). The camera
     looks, and the nozzle goes down, only once the tape has moved. On a real 179-part
     board, waiting for feeds before moving took 171 s.
+  - **A run feeds one pick ahead.** Travel is shorter than a feed, so the head still waited
+    about 1 s at each pick, or 3 s on a change of feeder: 4 of a real 205-part board's 49
+    minutes. Once every part of a batch is known to be on its nozzle, and before they are
+    placed, the run tells the next batch's feeders to bring their parts; the pick waits
+    only for what is left of the feed. Two picks in a row from one feeder still wait for
+    the second. Not before then, as an empty pick is tried again from the same pocket;
+    not after a miss, when the camera looks before the tape is fed; and not in step mode
+    or before a pause. A part waiting in its pocket is kept with its feeder's ID
+    (`fed-ahead.json` in the data directory), so a pause, a stop, a restart, or a move to
+    another slot does not feed past it. Feeders may be handled during a pause: if the
+    first pick of such a part comes up empty, the next try feeds.
   - Pick corrections are taught by eye, or found from the feeder's alignment fiducial,
     which sits at a fixed place on the feeder's design (in the profile; it can also be
     measured once by eye): every slot is calibrated by finding its feeder's fiducial

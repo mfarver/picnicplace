@@ -10,6 +10,8 @@ location has been measured on one feeder, every other slot can be calibrated by 
 its fiducial with the camera.
 """
 
+import asyncio
+import contextlib
 import logging
 import math
 from collections.abc import Awaitable, Callable
@@ -19,7 +21,8 @@ from typing import Literal
 from pydantic import Field
 
 from picnicplace.camera.synthetic import TapeScene
-from picnicplace.feeders.photon import PhotonBus
+from picnicplace.feeders.ahead import FedAhead
+from picnicplace.feeders.photon import MAX_FEED_AHEAD_MM, FeedUnderWay, PhotonBus
 from picnicplace.feeders.pocket import (
     PocketFix,
     choose_pocket,
@@ -559,6 +562,9 @@ class FeederService:
     async def scan(self) -> str:
         """Ask every slot for its feeder, and initialize each feeder found."""
         bus = self._need_bus()
+        for ahead in self._store.fed_ahead.all():
+            # A feeder answers nothing while its tape moves, and would not be found.
+            await self._settle(ahead)
         found: dict[str, str] = {}
         initialized: set[str] = set()
         errors: dict[str, str] = {}
@@ -619,6 +625,9 @@ class FeederService:
         mm = self.feed_distance(slot) if distance is None else distance
         # Pause holds an advance as it holds a move.
         await self._machine.hold()
+        if (ahead := self._store.fed_ahead.remove(self._found.get(slot.id))) is not None:
+            # Fed on past the part that was waiting (by the Feed button, say).
+            await self._settle(ahead)
         unanswered: FeedNotAnsweredError | None = None
         moving = False
 
@@ -650,6 +659,82 @@ class FeederService:
         if unanswered is not None:
             raise unanswered
         return mm
+
+    # --- Feeding ahead -------------------------------------------------------------------
+
+    def fed_ahead(self, slot: Slot) -> FedAhead | None:
+        """The part waiting in a slot's pick pocket, fed there before its pick."""
+        return self._store.fed_ahead.get(self._found.get(slot.id))
+
+    async def feed_ahead(self, slot: Slot) -> bool:
+        """Tell a slot's feeder to bring its next part, for a pick to come, and do not wait
+        for it: ``finish_ahead`` does, at the pick. For use inside an operation, once no
+        part from the slot is still to be confirmed on its nozzle (an empty pick is tried
+        again from the same pocket). False if it was not fed: a part is waiting already,
+        or the feed is for the pick itself to do, and to report what is wrong."""
+        uuid = self._found.get(slot.id)
+        mm = self.feed_distance(slot)
+        if (
+            uuid is None
+            or slot.id not in self._initialized
+            or mm > MAX_FEED_AHEAD_MM
+            or self._store.fed_ahead.get(uuid) is not None
+        ):
+            return False
+        bus, address = self._need_bus(), self._address(slot)
+        # Pause holds an advance as it holds a move.
+        await self._machine.hold()
+        under_way: FeedUnderWay | None = None
+        unanswered: FeedNotAnsweredError | None = None
+        try:
+            under_way = await bus.start_feed(address, mm)
+        except FeedNotAnsweredError as e:
+            unanswered = e  # the tape may have moved: the pick looks, and says so
+        except FeederError as e:
+            log.warning("%s: not fed ahead: %s", slot.label, e)
+            return False
+        self._store.fed_ahead.add(uuid, FedAhead(under_way, unanswered))
+        self._machine.recorder.event("feed.ahead", slot=slot.id, mm=mm)
+        self._fed(slot, mm)
+        return True
+
+    async def finish_ahead(self, slot: Slot, meanwhile: Callable[[], Awaitable[None]]) -> None:
+        """At a pick from a slot fed ahead: do ``meanwhile`` (the head's travel), then wait
+        for the tape if it is still moving. The part is then the pick's to take. If the
+        travel fails or is stopped, the part stays waiting."""
+        ahead = self.fed_ahead(slot)
+        assert ahead is not None
+        await meanwhile()
+        loop = asyncio.get_running_loop()
+        arrived = loop.time()
+        try:
+            if ahead.under_way is not None:
+                await self._need_bus().finish_feed(ahead.under_way)
+            if ahead.unanswered is not None:
+                raise ahead.unanswered
+        except FeederError as e:
+            self._errors[slot.id] = str(e)
+            self._store.fed_ahead.remove(self._found.get(slot.id))
+            self._invalidate()
+            raise
+        self._errors.pop(slot.id, None)
+        self._store.fed_ahead.remove(self._found.get(slot.id))
+        self._machine.recorder.event(
+            "feed.waited", slot=slot.id, seconds=round(loop.time() - arrived, 3)
+        )
+
+    def keep_ahead(self) -> None:
+        """A run starts or resumes: the feeders may have been handled since they were fed,
+        so a part waiting may be gone from its pocket (see ``FedAhead.kept``)."""
+        for ahead in self._store.fed_ahead.all():
+            ahead.kept = True
+
+    async def _settle(self, ahead: FedAhead) -> None:
+        """Wait for a feed ahead to end, whatever comes of it."""
+        if ahead.under_way is not None:
+            with contextlib.suppress(FeederError):
+                await self._need_bus().finish_feed(ahead.under_way)
+            ahead.under_way = None
 
     def _fed(self, slot: Slot, mm: float) -> None:
         """Keep count of a feed, and forget what was seen of the tape before it."""
@@ -706,6 +791,7 @@ class FeederService:
             )
         else:
             assignment = assignment.model_copy(update={"reel_left": None, "reel_low": None})
+            self._store.fed_ahead.remove(uuid)  # its tape was changed
         self._store.setup.feeders[uuid] = assignment
         self._store.save()
         self._invalidate()

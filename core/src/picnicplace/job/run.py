@@ -75,7 +75,7 @@ import asyncio
 import logging
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1145,6 +1145,9 @@ class JobRunner:
         self._missed: set[str] = set()
         """Slots whose placement was handed to another nozzle: its part is still in the
         pocket, so the next pick that looks first does not feed."""
+        self._doubtful: set[str] = set()
+        """Slots last picked from a pocket fed before the run was last started or resumed:
+        an empty pick there may mean the part is gone, not that the nozzle failed."""
         """Slots, strips, and trays picked from in this run, since the feeders were
         scanned."""
         self._board_check: BoardCheck | None = None
@@ -1368,6 +1371,7 @@ class JobRunner:
                 old.unlink(missing_ok=True)
         self._picked = set()
         self._missed = set()
+        self._doubtful = set()
         if self._sim_error is not None:
             self._load_sim_board(job, parts)
         recorder = self._machine.recorder
@@ -1638,6 +1642,7 @@ class JobRunner:
 
     async def _work(self) -> str:
         run = self._need_run()
+        self._feeders.keep_ahead()
         try:
             found: str | None = None
             if run.fix is None:
@@ -1994,6 +1999,23 @@ class JobRunner:
                 run.plan.taken.append(index)
         return batch
 
+    def _after(self, run: RunState) -> dict[str, int]:
+        """The batch to come once the parts held are placed, as far as can be told now."""
+        held = set(run.held.values())
+        pending = [i for i in run.plan.items if i.status == "pending" and i.index not in held]
+        return fill_batch(pending, [n.id for n in self._machine.profile.nozzles], {})
+
+    async def _feed_ahead(self, indices: Iterable[int]) -> None:
+        """Tell the feeders of these placements to bring their parts, without waiting. If
+        the run then picks from somewhere else first, the parts wait in their pockets."""
+        assert self._run is not None
+        for index in indices:
+            slot_id = self._run.plan.items[index].slot_id
+            # After a miss, the camera looks before the tape is fed (see ``_pick_item``).
+            if slot_id is None or self._feeders.is_fixed(slot_id) or slot_id in self._missed:
+                continue
+            await self._feeders.feed_ahead(self._feeders.slot(slot_id))
+
     async def _do_batch(self, run: RunState, batch: dict[str, int]) -> None:
         job = self._job
         assert job is not None and run.fix is not None
@@ -2004,6 +2026,9 @@ class JobRunner:
         failed: MachineError | None = None
         failed_step: RunStep | None = None
         tries: dict[str, int] = {}
+        # Each feeder of this batch brings its part while the head is on its way to the
+        # first (most were told to during the last batch's placing).
+        await self._feed_ahead(i for n, i in batch.items() if n not in run.held)
         for nozzle_id, index in list(batch.items()):
             if nozzle_id in run.held:
                 continue
@@ -2077,6 +2102,10 @@ class JobRunner:
                 else:
                     item.note = f"bottom vision failed ({e}): part discarded, to try again"
 
+        if failed is None and not (self._step or run.pause_requested or run.stop_requested):
+            # Every part held is known to be on its nozzle, so no pocket will be gone back
+            # to: the next batch's feeders bring its parts while these are placed.
+            await self._feed_ahead(self._after(run).values())
         for nozzle_id, index in batch.items():
             item = items[index]
             nozzle = self._machine.nozzle(nozzle_id)
@@ -2138,7 +2167,14 @@ class JobRunner:
             # the part is still in its pocket (tried again) or gone (then it feeds), so a
             # part the nozzle failed to take is not fed past and lost.
             looks = run.pick_correction in ("top", "auto")
+            # Not so for one fed ahead before the run was paused or stopped: it may have been
+            # lost from its pocket since (the feeder taken out, say).
             missed = attempt > 1 or item.slot_id in self._missed
+            missed = missed and item.slot_id not in self._doubtful
+            if self._kept_ahead(item.slot_id):
+                self._doubtful.add(item.slot_id)
+            else:
+                self._doubtful.discard(item.slot_id)
             try:
                 await self._placement.pick(
                     item.slot_id,
@@ -2154,6 +2190,12 @@ class JobRunner:
             except MispickError as e:
                 self._missed_pick(run, item, nozzle_id, attempt, e)
         raise AssertionError("unreachable: the last try raises")
+
+    def _kept_ahead(self, slot_id: str) -> bool:
+        if self._feeders.is_fixed(slot_id):
+            return False
+        ahead = self._feeders.fed_ahead(self._feeders.slot(slot_id))
+        return ahead is not None and ahead.kept
 
     def _missed_pick(
         self, run: RunState, item: RunItem, nozzle_id: str, attempt: int, error: MispickError

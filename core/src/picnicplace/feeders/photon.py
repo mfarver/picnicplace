@@ -51,6 +51,9 @@ HEADER_LENGTH = 5
 MAX_STEP_TENTHS = 0xFF
 """One move command carries the distance in tenths of a millimeter in one byte."""
 
+MAX_FEED_AHEAD_MM = MAX_STEP_TENTHS / 10
+"""The longest feed one command carries, so the longest that can be left to run alone."""
+
 FEED_TIMEOUT_MARGIN_S = 2.0
 """Wait this much longer than the feeder's own estimate before giving up on a feed."""
 
@@ -151,6 +154,17 @@ Exchange = Callable[[bytes], Awaitable[bytes | None]]
 """Send one packet and return the reply, or None if none came in time."""
 
 
+@dataclass(frozen=True)
+class FeedUnderWay:
+    """A feed a feeder has taken, its tape perhaps still moving."""
+
+    address: int
+    expected_s: float
+    """How long the feeder said it would take."""
+    due: float
+    """When it should be done (event loop time)."""
+
+
 class PhotonBus:
     """The host's side of the Photon protocol."""
 
@@ -247,6 +261,22 @@ class PhotonBus:
                 deadline = max(deadline, loop.time() + self._timeout_margin_s)
             await self._wait_move(address, expected_s, deadline)
             tenths -= step
+
+    async def start_feed(self, address: int, distance_mm: float) -> "FeedUnderWay":
+        """Tell a feeder to move its tape forward, and leave it moving: ``finish_feed``
+        waits for it. At most ``MAX_FEED_AHEAD_MM``, what one command carries."""
+        tenths = round(distance_mm * 10)
+        if not 0 < tenths <= MAX_STEP_TENTHS:
+            raise ValueError(f"one command cannot feed {distance_mm:g} mm")
+        expected_s = await self._start_move(address, Command.MOVE_FEED_FORWARD, tenths)
+        return FeedUnderWay(address, expected_s, asyncio.get_running_loop().time() + expected_s)
+
+    async def finish_feed(self, feed: "FeedUnderWay") -> None:
+        """Wait until a feed started with ``start_feed`` is done. However long ago it was
+        started, the feeder gets its margin to answer."""
+        now = asyncio.get_running_loop().time()
+        deadline = max(feed.due, now) + self._timeout_margin_s
+        await self._wait_move(feed.address, feed.expected_s, deadline)
 
     async def _start_move(self, address: int, command: Command, tenths: int) -> float:
         """Tell a feeder to move its tape; returns how long it says that will take (s)."""

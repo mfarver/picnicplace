@@ -738,7 +738,8 @@ class PlacementService:
         base = self._feeders.pick(slot)
         how, why = self._method(slot.id, correction, first)
         unanswered = ""
-        if feed:
+        ahead = self._feeders.fed_ahead(slot) is not None
+        if feed or ahead:
             # The head travels at safe Z to where the pick starts while the tape advances:
             # the top camera over the pick location, or the nozzle over where it will go
             # down. It looks, or goes down, once the tape has moved.
@@ -751,7 +752,8 @@ class PlacementService:
                     axis = self._axis_over(nozzle, start)
                     await self._machine.move_nozzle_over(nozzle, axis.x, axis.y)
 
-            unanswered = await self._feed(slot, travel)
+            # A part fed there ahead is the one to pick: the tape is not fed past it.
+            unanswered = await self._feed(slot, travel, ahead=ahead)
         at, found, fed = base, "", ""
         check: PocketCheck | None = None
         if how == "top":
@@ -850,13 +852,18 @@ class PlacementService:
         slot: Slot,
         meanwhile: Callable[[], Awaitable[None]] | None = None,
         distance: float | None = None,
+        ahead: bool = False,
     ) -> str:
-        """Feed a slot before a pick, doing ``meanwhile`` (the head's travel) while the tape
-        moves. A feed the feeder does not answer goes on all the same, saying so: the reply
-        may have been lost though the tape moved, and the pocket check and the pick tell
-        whether there is a part. Any other feeder error stops it."""
+        """Feed a slot before a pick (or, with ``ahead``, finish the feed started before
+        it), doing ``meanwhile`` (the head's travel) while the tape moves. A feed the feeder
+        does not answer goes on all the same, saying so: the reply may have been lost though
+        the tape moved, and the pocket check and the pick tell whether there is a part. Any
+        other feeder error stops it."""
         try:
-            await self._feeders.feed(slot, distance, meanwhile=meanwhile)
+            if ahead and meanwhile is not None:
+                await self._feeders.finish_ahead(slot, meanwhile)
+            else:
+                await self._feeders.feed(slot, distance, meanwhile=meanwhile)
         except FeedNotAnsweredError as e:
             log.warning("%s: %s; picking all the same", slot.label, e)
             return f"the feeder did not answer its feed ({e})"

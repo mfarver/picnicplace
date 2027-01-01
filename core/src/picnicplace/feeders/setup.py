@@ -27,6 +27,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from picnicplace.feeders.ahead import FedAheadStore
 from picnicplace.machine.profile import Point
 from picnicplace.storage import write_atomic
 
@@ -326,6 +327,7 @@ class FeederSetupStore:
         self._path = path
         self._lock = threading.Lock()
         self.setup = self._load()
+        self.fed_ahead = FedAheadStore(path.with_name("fed-ahead.json") if path else None)
 
     def _load(self) -> FeederSetup:
         if self._path is None or not self._path.is_file():

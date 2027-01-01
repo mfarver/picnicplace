@@ -180,6 +180,7 @@ with the simulator, or read `test_placement.py`, which does the same through the
 | `feeders/slots.py` | Feeder slots, from the profile's feeder banks |
 | `feeders/photon.py`, `feeders/sim.py` | The Photon feeder protocol (RS-485), and simulated Photon feeders |
 | `feeders/setup.py` | The owner's feeder setup (`feeders.json`): parts in feeders, rail and slot calibrations, strips and trays, what the bottom camera learned |
+| `feeders/ahead.py` | Feeders fed before the pick that needs it: whose part is waiting in its pocket (`fed-ahead.json`) |
 | `feeders/service.py` | The feeder service: scanning, feeding, where to pick, fiducial calibration, pocket finding, strips and trays, pick learning |
 | `feeders/pocket.py` | Where the pocket is, from the sprocket holes seen (those a whole sprocket pitch apart); of two about as near, which to take |
 | `feeders/rails.py` | Fitting a feeder rail to the feeder fiducials found on it |
@@ -203,6 +204,7 @@ The core keeps the owner's data in one folder (`data.dir` in the config; by defa
 |---|---|---|
 | `library.sqlite3` | The parts library | `library/store.py` |
 | `feeders.json` | The feeder setup | `feeders/setup.py` |
+| `fed-ahead.json` | Feeders with a part waiting in the pick pocket, by ID | `feeders/ahead.py` |
 | `jobs/` | One JSON file per job (its working copy), and a folder per job of its published revisions, each written once | `job/store.py` |
 | `setups/` | One JSON file per job: where this machine has its panel on the bed, and the board's height | `job/store.py` |
 | `captures/` | Frames saved with the Capture panel | `capture.py` |

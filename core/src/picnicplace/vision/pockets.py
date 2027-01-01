@@ -8,7 +8,10 @@ the frame is sampled along the pocket line, the brightness's edges found, and th
 length that put a pair of edges on every pocket in view are taken: the pockets' middles.
 
 The length is looked for only near the pocket's own (the part's, plus a little): the land
-between two pockets is edged the same way, and is the pitch less a pocket long.
+between two pockets is edged the same way, and is the pitch less a pocket long. A pocket
+about half a pitch long (a 1206, a SOD-323 or a WSON-8 on 4 mm pitch) is as long as the
+land beside it, so the edges alone do not say which is which: then the one with more to see
+in it is the pocket, for a part or a pocket's floor is uneven, and the land is plain.
 """
 
 import math
@@ -24,6 +27,17 @@ MIN_SCORE = 5.0
 line's median edge. On a real LumenPnP's version 2 feeders, pockets scored 5.4 to 27 (the
 lowest: SOT-23-6 parts whose bright leads have sharper edges than their pockets); on the
 bed beside them, where there is no tape, no place scored over 4.2."""
+
+LAND_SHORTER = 0.04
+LAND_LONGER = 0.16
+"""The land may be taken for a pocket, and a pocket for the land, if it is no more than this
+much of a pitch shorter or longer than the lengths looked for."""
+CONTENT_LENGTH = 0.8
+CONTENT_BAND = 1.5
+"""What is in a pocket, or on the land, is looked at over this much of the shorter one's
+length, and this many times the band its edges are found in."""
+CONTENT_STEP = 2
+"""...at every second pixel each way."""
 
 
 @dataclass(frozen=True)
@@ -97,5 +111,57 @@ def find_pocket_rhythm(
     if best is None or best[0] < MIN_SCORE:
         return None
     score, middle, length = best
+    land = pitch_px - length
+    if shortest - LAND_SHORTER * pitch_px <= land <= longest + LAND_LONGER * pitch_px:
+        size = (CONTENT_LENGTH * min(length, land), CONTENT_BAND * band_px)
+        here = _content(image, start, angle, pitch_px, middle, size)
+        between = _content(image, start, angle, pitch_px, middle + pitch_px / 2, size)
+        if here is not None and between is not None and between > here:
+            middle, length = middle + pitch_px / 2, land
     nearest = (middle + pitch_px / 2) % pitch_px - pitch_px / 2
     return PocketRhythm(along=nearest, length=length, score=score)
+
+
+def _content(
+    image: Image,
+    start: tuple[float, float],
+    angle: float,
+    pitch_px: float,
+    middle: float,
+    size: tuple[float, float],
+) -> float | None:
+    """How much there is to see in the places ``size`` (along, across) pixels about
+    ``middle`` along the line and every pitch from it: their contrast, and half as much
+    their grain, as logarithms, in the middling place of those in view. None if none is.
+
+    On 139 looks at a real LumenPnP's version 2 feeders it was higher in the pocket than on
+    the land in all but one, a WSON-8, dark in a dark pocket; the edges alone had taken the
+    land for the pocket in 40 of them, and all but one of those picks came up empty."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    gray = cv2.GaussianBlur(gray, (0, 0), 2).astype(np.float32)
+    h, w = gray.shape
+    a = math.radians(angle)
+    ux, uy = math.cos(a), math.sin(a)
+    along, across = size
+    contrast: list[float] = []
+    grain: list[float] = []
+    reach = math.ceil(math.hypot(w, h) / 2 / pitch_px) + 1
+    for k in range(-reach, reach + 1):
+        center = middle + k * pitch_px
+        t = np.arange(-along / 2, along / 2, CONTENT_STEP, dtype=np.float32) + center
+        s = np.arange(-across / 2, across / 2, CONTENT_STEP, dtype=np.float32)
+        tt, ss = np.meshgrid(t, s, indexing="ij")
+        map_x = (start[0] + tt * ux - ss * uy).astype(np.float32)
+        map_y = (start[1] + tt * uy + ss * ux).astype(np.float32)
+        if map_x.size == 0 or min(map_x.min(), map_y.min()) < 2:
+            continue
+        if map_x.max() > w - 3 or map_y.max() > h - 3:
+            continue
+        place = cv2.remap(gray, map_x, map_y, cv2.INTER_LINEAR)
+        contrast.append(float(place.std()))
+        grain.append(float(cv2.Laplacian(place, cv2.CV_32F, ksize=3).std()))
+    if not contrast:
+        return None
+    return math.log(float(np.median(contrast)) + 0.5) + 0.5 * math.log(
+        float(np.median(grain)) + 0.5
+    )

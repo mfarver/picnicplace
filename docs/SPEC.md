@@ -847,7 +847,9 @@ correction. Implementations:
   (checking them in turn) and ends the run. Pads more than 0.4 mm from where the board's fit puts them mean the board
   has moved since its fiducials were found: the run pauses, says so, and finds the
   fiducials again on resume, keeping the board's measured height (a nozzle may hold a
-  part). A picture of each, with where it was sent, where it was found, and its pads
+  part). If the board's height cannot be measured before the first part (it sits high
+  on a clip, say), the run pauses with nothing placed, and a resume finds the fiducials
+  and measures the height again, for the operator has moved the board. A picture of each, with where it was sent, where it was found, and its pads
   drawn on it, is kept for the current run and shown, enlarged on a click, beside a bad
   one in the step list. On a real LumenPnP (2026-11-19) a board knocked by the parts
   pressed onto its tape slid after the first two of eight 0603s; checked against where

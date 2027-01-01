@@ -17,7 +17,8 @@ Besides motion, it simulates the profile's I/O:
   the tip the operator says they fitted) seals on it, but drops it once lifted
   ``SLIP_LIFT_MM``, as a real tip did with its rim near the edge. A nozzle may also be
   set to drop the next parts it picks the same way (``drops_on_lift``), as a worn tip
-  or a part caught in its pocket would.
+  or a part caught in its pocket would; or to come up from the next parts empty
+  (``misses``), leaving each in its pocket, as a tip that stopped short of it would.
 - Each nozzle's tip end may sit off the axis it turns about (``runout``, at 0 degrees,
   turning with it): it touches, picks and is seen there.
 - Each nozzle's tip may be longer than the profile's (``tip_errors``), and each kind of
@@ -130,9 +131,17 @@ class SimulatorDriver(MotionDriver):
         self._slips: dict[str, float] = {}
         self.drops_on_lift: dict[str, int] = {}
         """How many of its next picks each nozzle drops once lifted, by ID."""
+        self.misses: dict[str, int] = {}
+        """How many of its next picks each nozzle comes up from empty, by ID, the part left
+        where it lay."""
+        self._missing: set[str] = set()
+        """Nozzles down on a pick they come up from empty (``misses``), until they lift."""
         self.sticks_on_release: dict[str, int] = {}
         """How many of its next parts each nozzle keeps when its suction goes off, by ID,
         as a part stuck to a tip would; it lets go the time after."""
+        self.vacuum_frozen: float | None = None
+        """Every vacuum sensor reads this, whatever the pumps do, as a real LumenPnP's
+        did when its I2C bus hung (each read returned the last byte it had)."""
         self._stuck: set[str] = set()
         """Nozzles holding a disc they cannot lift, by ID: the tip's height as it sealed."""
         self.surface_at: Callable[[float, float], float | None] | None = None
@@ -189,7 +198,9 @@ class SimulatorDriver(MotionDriver):
     def inputs(self) -> Mapping[str, bool | float]:
         values: dict[str, bool | float] = {}
         for i in self._profile.inputs:
-            if i.id in self._vacuum:
+            if i.id in self._vacuum and self.vacuum_frozen is not None:
+                values[i.id] = self.vacuum_frozen
+            elif i.id in self._vacuum:
                 # Raw-count sensors read in whole numbers; small-range ones keep 2 places.
                 span = abs(i.range.max - i.range.min) if i.range else 1.0
                 values[i.id] = round(self._vacuum[i.id], 0 if span >= 1000 else 2)
@@ -373,6 +384,8 @@ class SimulatorDriver(MotionDriver):
     def _update_parts(self) -> None:
         """Apply the pick and drop rules, and wake the vacuum loop if anything changed."""
         for n in self._profile.nozzles:
+            if self._height(n) > -PICK_DEPTH:
+                self._missing.discard(n.id)
             sealed_at = self._slips.get(n.id)
             slipped = sealed_at is not None and self._tip(n) > sealed_at + SLIP_LIFT_MM
             if not self._suction(n) and not slipped and self._held[n.id]:
@@ -397,6 +410,14 @@ class SimulatorDriver(MotionDriver):
                             tip = sealed_at + SLIP_LIFT_MM
                         self.on_drop(n.id, x, y, angle, tip)
             elif self._height(n) <= -PICK_DEPTH and not self._held[n.id]:
+                if n.id not in self._missing and self.misses.get(n.id, 0) > 0:
+                    self.misses[n.id] -= 1
+                    self._missing.add(n.id)
+                if n.id in self._missing:
+                    # Short of the part, for as long as it stays down: the part stays where
+                    # it lay, and nothing seals.
+                    self._sealed[n.id] = self._first_touch[n.id] = False
+                    continue
                 if self.pick_source is None:
                     self._held[n.id] = True
                 else:

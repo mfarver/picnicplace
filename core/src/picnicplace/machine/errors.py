@@ -116,6 +116,12 @@ class FeedNotAnsweredError(FeederError):
     vacuum tell whether there was a part to take."""
 
 
+class StaleReplyError(FeederError):
+    """A feeder answered an earlier request, not the one just sent: a reply that came too
+    late for its own request (seen on a real LumenPnP's bus, about once a board) and was
+    read as the answer to the next."""
+
+
 class NoSprocketHolesError(FeederError):
     """The top camera found no sprocket holes by a pick pocket (tape it cannot see them in,
     such as black tape over a dark holder, or holes with a feeder's sprocket teeth in
@@ -132,3 +138,11 @@ class NotSupportedError(MachineError):
     """The machine or its driver cannot do this."""
 
     code = "not_supported"
+
+
+class VacuumFaultError(MachineError):
+    """The vacuum cannot be trusted: its sensors do not answer, or a nozzle reads as
+    holding something with nothing to hold. Picks and touches wait for a home that
+    measures it working."""
+
+    code = "vacuum_fault"

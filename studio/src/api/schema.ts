@@ -3564,6 +3564,12 @@ export interface components {
              * @enum {string}
              */
             severity: "error" | "warning";
+            /**
+             * Shortage
+             * @description A strip, tray, or counted reel that holds fewer parts than the run takes from it: the run will pause for a refill. Listed before the other warnings.
+             * @default false
+             */
+            shortage: boolean;
         };
         /** Job */
         "Job-Input": {
@@ -4127,7 +4133,7 @@ export interface components {
             style: "dot" | "lumenpnp-datum";
             /**
              * Z
-             * @description Height of the surface, where it matters (fiducials).
+             * @description Height of the surface, where it matters: fiducials; and the discard bin, where a part is let go just above it (none: from travel height).
              */
             z: number | null;
         };
@@ -4290,6 +4296,12 @@ export interface components {
             nozzles: components["schemas"]["Nozzle"][];
             /** Outputs */
             outputs: components["schemas"]["Output"][];
+            /**
+             * Pick Press
+             * @description How far below a part's top, as found by touch, the nozzle goes on later picks (mm): a light part can jump up to a tip feeling slowly for it, so its top is found a little high. 0 for a nozzle without the travel to spare.
+             * @default 0
+             */
+            pick_press: number;
             /**
              * Place Press
              * @description How far below a part's top, resting on the board, the nozzle goes to place it (mm): a spring-loaded nozzle presses the part into paste or tape. 0 for a nozzle without the travel to spare.
@@ -6157,6 +6169,7 @@ export interface components {
             feeder: components["schemas"]["FeederState"] | null;
             learned: components["schemas"]["PickLearning"] | null;
             pick: components["schemas"]["Point"];
+            pick_offset: components["schemas"]["Point"] | null;
             pocket: components["schemas"]["PocketCheck"] | null;
             slot: components["schemas"]["Slot"];
             /** Warning */

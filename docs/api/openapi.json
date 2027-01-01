@@ -2605,13 +2605,20 @@
             ],
             "title": "Severity",
             "type": "string"
+          },
+          "shortage": {
+            "default": false,
+            "description": "A strip, tray, or counted reel that holds fewer parts than the run takes from it: the run will pause for a refill. Listed before the other warnings.",
+            "title": "Shortage",
+            "type": "boolean"
           }
         },
         "required": [
           "severity",
           "message",
           "ref",
-          "copy_id"
+          "copy_id",
+          "shortage"
         ],
         "title": "Issue",
         "type": "object"
@@ -3795,7 +3802,7 @@
                 "type": "null"
               }
             ],
-            "description": "Height of the surface, where it matters (fiducials).",
+            "description": "Height of the surface, where it matters: fiducials; and the discard bin, where a part is let go just above it (none: from travel height).",
             "title": "Z"
           }
         },
@@ -4135,6 +4142,14 @@
             "title": "Outputs",
             "type": "array"
           },
+          "pick_press": {
+            "default": 0.0,
+            "description": "How far below a part's top, as found by touch, the nozzle goes on later picks (mm): a light part can jump up to a tip feeling slowly for it, so its top is found a little high. 0 for a nozzle without the travel to spare.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Pick Press",
+            "type": "number"
+          },
           "place_press": {
             "default": 0.0,
             "description": "How far below a part's top, resting on the board, the nozzle goes to place it (mm): a spring-loaded nozzle presses the part into paste or tape. 0 for a nozzle without the travel to spare.",
@@ -4240,6 +4255,7 @@
           "homes_z_first",
           "board_height",
           "place_press",
+          "pick_press",
           "feeder_bus",
           "nozzles",
           "nozzle_tips",
@@ -8040,6 +8056,16 @@
           "pick": {
             "$ref": "#/components/schemas/Point"
           },
+          "pick_offset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pocket": {
             "anyOf": [
               {
@@ -8070,6 +8096,7 @@
           "pick",
           "calibration",
           "learned",
+          "pick_offset",
           "feeder",
           "error",
           "pocket",

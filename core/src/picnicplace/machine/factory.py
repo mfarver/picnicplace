@@ -98,7 +98,9 @@ def build_driver(config: MachineConfig) -> DriverBundle:
         driver.paper_lift = dict(config.sim_paper_lift)
         driver.bare_first_seal = config.sim_bare_first_seal
         driver.drops_on_lift = dict(config.sim_drops_on_lift)
+        driver.misses = dict(config.sim_misses)
         driver.sticks_on_release = dict(config.sim_sticks_on_release)
+        driver.vacuum_frozen = config.sim_vacuum_frozen
         return DriverBundle(driver, photon_sim=photon)
 
     assert profile.marlin is not None  # checked when the config was loaded

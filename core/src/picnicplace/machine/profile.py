@@ -230,7 +230,11 @@ class Location(ProfileModel):
     kind: Literal["homing_fiducial", "fiducial", "tip_holder", "discard", "park", "paper_pad"]
     position: Point
     z: float | None = Field(
-        default=None, description="Height of the surface, where it matters (fiducials)."
+        default=None,
+        description=(
+            "Height of the surface, where it matters: fiducials; and the discard bin, "
+            "where a part is let go just above it (none: from travel height)."
+        ),
     )
     diameter: float | None = Field(
         default=None, gt=0, description="Fiducials: the round mark's diameter in mm."
@@ -512,6 +516,16 @@ class MachineProfile(ProfileModel):
             "How far below a part's top, resting on the board, the nozzle goes to place it "
             "(mm): a spring-loaded nozzle presses the part into paste or tape. 0 for a "
             "nozzle without the travel to spare."
+        ),
+    )
+    pick_press: float = Field(
+        default=0.0,
+        ge=0,
+        le=1.0,
+        description=(
+            "How far below a part's top, as found by touch, the nozzle goes on later picks "
+            "(mm): a light part can jump up to a tip feeling slowly for it, so its top is "
+            "found a little high. 0 for a nozzle without the travel to spare."
         ),
     )
     feeder_bus: Literal["photon"] | None = Field(

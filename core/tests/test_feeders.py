@@ -26,11 +26,16 @@ from picnicplace.feeders.service import (
 )
 from picnicplace.feeders.sim import SimulatedPhotonBus, simulated_uuid
 from picnicplace.library import Footprint, Pad, Part, Size
-from picnicplace.machine.errors import FeederError
+from picnicplace.machine.errors import FeederError, FeedNotAnsweredError
 from picnicplace.machine.profile import Point
 from tests.conftest import Session, connect, fast_config, put_taped
 
 # --- Protocol ------------------------------------------------------------------------
+
+
+async def no_edges(*args: Any, **kwargs: Any) -> None:
+    """No pockets found by their edges either: the tape shows nothing to go by."""
+    return None
 
 
 def test_checksum_matches_the_protocol_description() -> None:
@@ -123,6 +128,55 @@ def test_a_feed_runs_the_heads_travel_while_the_tape_moves() -> None:
         assert events[:2] == ["MOVE_FEED_FORWARD", "travel"]
         assert events[-1] == "MOVE_FEED_STATUS"
         assert sim.feeders[3].fed_mm == pytest.approx(8.0)
+
+    asyncio.run(scenario())
+
+
+def test_a_late_reply_is_not_taken_for_the_next() -> None:
+    """On a real LumenPnP a feeder's reply sometimes came too late for its request and was
+    read as the answer to the next one. A late answer to a poll is asked again; a late
+    answer in place of the feed command's own goes on as a feed not answered, for the
+    camera and the vacuum to judge."""
+
+    async def scenario() -> None:
+        bus, sim = bus_with(3, step_scale=1.0)
+        await bus.initialize(3, format_uuid(simulated_uuid(3)))
+        answer = sim.handle
+        held: list[bytes] = []
+        late: set[str] = set()
+
+        def lagging(raw: bytes) -> bytes | None:
+            name = Command(Packet.decode(raw).payload[0]).name
+            reply = answer(raw)
+            if held:
+                return held.pop()
+            if name in late and reply is not None:
+                late.discard(name)
+                held.append(reply)
+                return None
+            return reply
+
+        sim.handle = lagging  # type: ignore[method-assign]
+
+        # A poll's "done" comes one poll late: the feed finishes all the same.
+        late.add("MOVE_FEED_STATUS")
+        await bus.feed(3, 4)
+        assert sim.feeders[3].fed_mm == pytest.approx(4.0)
+        assert not held
+
+        # The feed command's reply is held back, so the poll that follows the next feed
+        # command reads it: that feed is not known to have been taken.
+        late.add("MOVE_FEED_FORWARD")
+        with pytest.raises(FeedNotAnsweredError):
+            await bus.feed(3, 4)
+        with pytest.raises(FeedNotAnsweredError, match="answered an earlier request"):
+            await bus.feed(3, 4)
+        held.clear()
+        # The bus is in step again, once the feeder has finished the moves it took.
+        await asyncio.sleep(0.2)
+        before = sim.feeders[3].fed_mm
+        await bus.feed(3, 4)
+        assert sim.feeders[3].fed_mm == pytest.approx(before + 4.0)
 
     asyncio.run(scenario())
 
@@ -380,6 +434,63 @@ def test_teach_measure_fiducial_and_calibrate(lumen: TestClient) -> None:
             ), slot_id
 
 
+def test_a_feeders_own_pick_offset_is_kept(lumen: TestClient) -> None:
+    """A feeder whose pockets sit off from where its fiducial puts them (on a real
+    LumenPnP, two feeders 1.6 mm along): its pick location, taught over its pocket, is
+    kept with it when its fiducial is found again, as every run does; and one taught
+    before its fiducial is found is kept too."""
+    service(lumen).sim_pocket_offsets["2"] = (1.6, 0.2)
+    with connect(lumen) as s:
+        s.home()
+        succeeded(s.wait(s.post("/api/v1/feeders/scan")))
+
+        def pocket() -> Point:
+            state = slot_state(s, "2")
+            off = rotate(Point(x=1.6, y=0.2), state["slot"]["rotation"])
+            pick = true_pick(state)
+            return Point(x=pick.x + off.x, y=pick.y + off.y)
+
+        def pick_at() -> tuple[float, float]:
+            state = slot_state(s, "2")
+            return state["pick"]["x"], state["pick"]["y"]
+
+        def calibrate() -> None:
+            succeeded(s.wait(s.post("/api/v1/feeders/calibrate", {"slot_ids": ["2"]})))
+
+        # The fiducial alone puts the pick location where the feeder's design says.
+        calibrate()
+        fiducial = true_pick(slot_state(s, "2"))
+        assert pick_at() == pytest.approx((fiducial.x, fiducial.y), abs=0.05)
+
+        # Taught over the pocket: the feeder's own offset.
+        want = pocket()
+        succeeded(s.move(X=want.x, Y=want.y))
+        assert s.put("/api/v1/feeders/slots/2/pick", {}).status_code == 200
+        state = slot_state(s, "2")
+        assert state["calibration"]["basis"] == "fiducial"
+        offset = state["pick_offset"]
+        assert (offset["x"], offset["y"]) == pytest.approx((1.6, 0.2), abs=0.05)
+        assert pick_at() == pytest.approx((want.x, want.y), abs=0.05)
+
+        # Finding the fiducial again keeps it.
+        calibrate()
+        assert pick_at() == pytest.approx((want.x, want.y), abs=0.05)
+
+        # Forgotten, then taught before the fiducial is found: kept as the offset.
+        assert s.client.delete("/api/v1/feeders/slots/2/pick").status_code == 200
+        assert slot_state(s, "2")["pick_offset"] is None
+        succeeded(s.move(X=want.x, Y=want.y))
+        s.put("/api/v1/feeders/slots/2/pick", {})
+        assert slot_state(s, "2")["calibration"]["basis"] == "taught"
+        calibrate()
+        state = slot_state(s, "2")
+        assert state["calibration"]["basis"] == "fiducial"
+        assert (state["pick_offset"]["x"], state["pick_offset"]["y"]) == pytest.approx(
+            (1.6, 0.2), abs=0.05
+        )
+        assert pick_at() == pytest.approx((want.x, want.y), abs=0.05)
+
+
 def wider_pocket(slot: dict[str, Any], line: float) -> Point:
     """Where the simulator really put the pockets of tape whose pocket line is ``line``:
     the feeder is where an 8 mm one would be, and its pockets lie farther from the holes."""
@@ -547,6 +658,7 @@ def test_a_rhythm_may_only_nudge_the_pocket(
         monkeypatch.setattr(feeders, "_holes_by_shape", nothing)
         monkeypatch.setattr(machine, "locate_rims", nothing)
         monkeypatch.setattr(feeders, "_holes_by_rhythm", off_by_1mm)
+        monkeypatch.setattr(feeders, "_pocket_by_edges", no_edges)
         succeeded(s.wait(s.post("/api/v1/feeders/scan")))
         op = s.wait(s.post("/api/v1/feeders/slots/26/pocket"))
         assert op["status"] == "failed" and "no sprocket holes found" in op["error"], op
@@ -582,6 +694,7 @@ def test_one_rim_alone_is_not_taken_for_a_hole(
         feeders = lumen.app.state.ctx.feeders  # type: ignore[attr-defined]
         monkeypatch.setattr(feeders, "_holes_by_shape", no_marks)
         monkeypatch.setattr(feeders, "_holes_by_rhythm", no_rhythm)
+        monkeypatch.setattr(feeders, "_pocket_by_edges", no_edges)
         op = s.wait(s.post("/api/v1/feeders/slots/26/pocket"))
         assert op["status"] == "failed"
         assert "no sprocket holes found" in op["error"]

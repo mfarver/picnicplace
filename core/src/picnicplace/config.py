@@ -198,6 +198,17 @@ class MachineConfig(_Section):
             "the profile's (a LumenPnP's spring-loaded nozzles: 0.3)."
         ),
     )
+    pick_press: float | None = Field(
+        default=None,
+        ge=0,
+        le=1.0,
+        description=(
+            "How far (mm) below a part's top, as found by touch, later picks from its "
+            "feeder, strip, or tray go: a part can jump up to the tip as it is felt for, so "
+            "its top is found a little high. Pick heights set by hand are used as they are. "
+            "Empty: the profile's (a LumenPnP's spring-loaded nozzles: 0.3)."
+        ),
+    )
     check_placements: bool = Field(
         default=False,
         description=(
@@ -389,6 +400,14 @@ class MachineConfig(_Section):
             "might. A pick checks the part is still held once the vacuum has settled."
         ),
     )
+    sim_misses: dict[str, int] = Field(
+        default_factory=dict[str, int],
+        description=(
+            "Simulator only: how many of its next picks each nozzle comes up from empty, by "
+            "nozzle ID, leaving the part in its pocket, as a tip that stopped short of a part "
+            "sitting lower than the rest did on a real LumenPnP."
+        ),
+    )
     sim_place_shift: dict[str, tuple[float, float]] = Field(
         default_factory=dict[str, tuple[float, float]],
         description=(
@@ -402,6 +421,13 @@ class MachineConfig(_Section):
             "Simulator only: how many of its next parts each nozzle keeps when its suction "
             "goes off, by nozzle ID, as a part stuck to a tip would: the part-off check after "
             "placing finds it still there."
+        ),
+    )
+    sim_vacuum_frozen: float | None = Field(
+        default=None,
+        description=(
+            "Simulator only: every vacuum sensor reads this, whatever the pumps do, as a "
+            "LumenPnP's did when its I2C bus hung. Homing's vacuum check finds it."
         ),
     )
     sim_datum_height_error: float = Field(

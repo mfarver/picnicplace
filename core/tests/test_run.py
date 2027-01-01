@@ -334,6 +334,15 @@ def test_a_reel_is_counted_down_by_each_feed(lumen: TestClient) -> None:
         short = [i for i in plan["issues"] if "reel of EX-R0603-10K" in i["message"]]
         assert len(short) == 1 and short[0]["severity"] == "warning", plan["issues"]
         assert "has 1 parts left by its count, and the job places 2" in short[0]["message"]
+        assert short[0]["shortage"] is True
+        assert plan["issues"].index(short[0]) == next(
+            n for n, i in enumerate(plan["issues"]) if i["severity"] == "warning"
+        ), plan["issues"]
+        # The other reels the run picks from have no count: one line says so.
+        uncounted = [
+            i for i in plan["issues"] if "no count, so the plan cannot tell" in i["message"]
+        ]
+        assert len(uncounted) == 1 and "Slot 2" not in uncounted[0]["message"], uncounted
 
         assert s.put(f"/api/v1/feeders/assignments/{uuid}/reel", {"left": 5, "low": 3}).is_success
         feed = "/api/v1/feeders/slots/2/feed"

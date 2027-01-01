@@ -210,6 +210,8 @@ export function RunWorkspace() {
   const pausedFix = paused && current?.fix?.fiducials.length ? current.fix : null;
   const errors = shownPlan?.issues.filter((i) => i.severity === "error") ?? [];
   const cautions = shownPlan?.issues.filter((i) => i.severity === "warning") ?? [];
+  // Strips, trays and counted reels that hold fewer parts than the run takes.
+  const shortages = cautions.filter((i) => i.shortage);
   const topCamera = description?.cameras.find((c) => c.looking === "down");
   // Where the top camera is now, to draw a placement's footprint on its picture.
   const topAt =
@@ -329,6 +331,17 @@ export function RunWorkspace() {
                 </label>
               )}
             </>
+          )}
+
+          {startable && shortages.length > 0 && (
+            <div className="note note-warn" role="status">
+              <strong>Will run out</strong>
+              <ul>
+                {shortages.map((i, n) => (
+                  <li key={n}>{i.message}</li>
+                ))}
+              </ul>
+            </div>
           )}
 
           <div className="button-row">
@@ -456,6 +469,7 @@ export function RunWorkspace() {
             ))}
             {cautions.map((i, n) => (
               <p key={n} className="note note-warn">
+                {i.shortage ? <strong>Will run out: </strong> : null}
                 {i.message}
               </p>
             ))}

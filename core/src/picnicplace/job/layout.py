@@ -70,6 +70,11 @@ class Issue(WireModel):
     message: str
     ref: str | None = None
     copy_id: str | None = None
+    shortage: bool = Field(
+        default=False,
+        description="A strip, tray, or counted reel that holds fewer parts than the run takes "
+        "from it: the run will pause for a refill. Listed before the other warnings.",
+    )
 
 
 class JobLayout(WireModel):

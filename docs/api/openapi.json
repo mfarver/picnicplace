@@ -2605,13 +2605,20 @@
             ],
             "title": "Severity",
             "type": "string"
+          },
+          "shortage": {
+            "default": false,
+            "description": "A strip, tray, or counted reel that holds fewer parts than the run takes from it: the run will pause for a refill. Listed before the other warnings.",
+            "title": "Shortage",
+            "type": "boolean"
           }
         },
         "required": [
           "severity",
           "message",
           "ref",
-          "copy_id"
+          "copy_id",
+          "shortage"
         ],
         "title": "Issue",
         "type": "object"

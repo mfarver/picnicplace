@@ -1,5 +1,6 @@
 import { type ConnectionStatus, hasControl, useCore } from "../api/core";
 import { useDescription } from "../api/useDescription";
+import type { MachineState } from "../api/types";
 import { describeClient, formatAxis } from "../format";
 
 const CONNECTION_LABEL: Record<ConnectionStatus, string> = {
@@ -8,6 +9,18 @@ const CONNECTION_LABEL: Record<ConnectionStatus, string> = {
   reconnecting: "Reconnecting",
   unauthorized: "Token required",
 };
+
+/** "90%, Z 70%" when any axis runs below full speed; empty at full speed. */
+function slowText(machine: MachineState): string {
+  const axes = machine.axis_speed_scale ?? {};
+  const others = Object.entries(axes).filter(([, scale]) => scale !== machine.speed_scale);
+  if (machine.speed_scale >= 1 && others.every(([, scale]) => scale >= 1)) return "";
+  const percent = (scale: number) => `${Math.round(scale * 100)}%`;
+  return [
+    percent(machine.speed_scale),
+    ...others.map(([axis, scale]) => `${axis} ${percent(scale)}`),
+  ].join(", ");
+}
 
 export function StatusBar() {
   const core = useCore();
@@ -53,12 +66,12 @@ export function StatusBar() {
               Simulator
             </span>
           )}
-          {machine.speed_scale < 1 && (
+          {slowText(machine) && (
             <span
               className="status-item badge-warn"
-              title="Bring-up mode: every move runs at this fraction of full speed"
+              title="Moves run at this fraction of full speed (the config's speed_scale, and any axis's own)"
             >
-              Slow {Math.round(machine.speed_scale * 100)}%
+              Slow {slowText(machine)}
             </span>
           )}
           <span className="status-item mono">

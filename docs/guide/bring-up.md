@@ -289,6 +289,24 @@ effect at once. The reset button next to one forgets it.
       each slot's pick location. This is optional before a run: a run finds each
       feeder's fiducial on its first pick anyway. A correction belongs to the feeder it
       was found from; put another feeder in the slot and it is found again.
+- [ ] **Feeders whose pockets sit off.** Some feeders put the pocket somewhere other than
+      where their fiducial says: on a real LumenPnP two feeders sat 1.6 mm along the feed,
+      so a pick found its pocket that far off every time, and the windowed Photon feeders,
+      which hide the sprocket holes, can't be found by **Find pocket** at all. Feed until a
+      part is in the pick pocket, center the camera over it, and click **Pick is here**.
+      On a slot calibrated from its feeder's fiducial, that teaches the feeder's own offset
+      from it, shown under its pick location. The offset stays with the feeder (its ID),
+      wherever it is put, and is kept when its fiducial is found again, as every run does.
+      Black tape on a black feeder may need a longer exposure to see.
+- [ ] **Version 2 Photon feeders** (with a window over the tape) have no fiducial, so
+      **Calibrate** cannot find them. Teach each one's pick location over a pocket near
+      the middle of the window, not the last one before the edge the tape leaves by,
+      where a part may catch on its way up. The taught location belongs to the feeder in
+      the slot: a run picks there without looking for a fiducial, and **Calibrate** keeps
+      it. Move the feeder to another slot and teach it again. Its window covers the
+      sprocket holes, so **Find pocket** finds the pocket by its edges instead, and with
+      **auto** pick correction every pick from it looks first, feeding the tape on when
+      the feeder stopped it short.
 - [ ] Feed a few times, then **Find pocket**. It finds the sprocket holes and centers the
       camera on the next part's pocket. In paper tape, with the part's footprint body in
       the library, it also says whether the pocket holds a part, and sees parts lying
@@ -497,6 +515,21 @@ when they hold for every machine of the model.
 When every page of the wizard is done, the banner goes and moves run at full speed. If a
 config file sets `speed_scale` under `[machine]`, remove it (or set it to 1.0) and
 restart the core.
+
+Full speed is each axis's maximum from the machine profile. To run below it for good,
+set `speed_scale` to the fraction you want, and give any axis its own with
+`axis_speed_scale`:
+
+```toml
+[machine]
+speed_scale = 0.9               # X, Y and rotation at 90%
+axis_speed_scale = { Z = 0.7 }  # Z at 70%
+```
+
+A move runs no faster than the slowest of its axes allows. The last 2 mm of every
+nozzle's descent runs at 10 mm/s whatever these say. In a test on a LumenPnP v4.1 (8 December
+2026), 0.7 picked 0603s cleanly and cut a pick-and-look cycle from 13.9 to 11.7 seconds;
+at full speed one 0603 came up tilted and the next was knocked loose on the tape.
 
 ## 10. What the first real board taught
 

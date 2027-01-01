@@ -5,11 +5,14 @@ really was, held off-center and turned as it was picked, and left where it was l
 So these tests check where the part landed, not what the core believes.
 """
 
+import dataclasses
 import math
 import re
 from collections.abc import Iterator
 from typing import Any
 
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,8 +20,15 @@ from picnicplace.api import create_app
 from picnicplace.feeders.photon import Command, Packet
 from picnicplace.feeders.service import FeederService
 from picnicplace.library import Footprint, Pad, Part, Size
+from picnicplace.machine.errors import NoSprocketHolesError
+from picnicplace.recorder import VISION_FUNCTIONS
 from picnicplace.simparts import PlacedPart
 from tests.conftest import Session, connect, fast_config, put_taped
+
+
+async def no_edges(*args: Any, **kwargs: Any) -> None:
+    """No pockets found by their edges either: the tape shows nothing to go by."""
+    return None
 
 
 @pytest.fixture
@@ -443,6 +453,7 @@ def test_tape_whose_sprocket_holes_cannot_be_seen_is_picked_where_the_setup_says
         feeders = lumen.app.state.ctx.feeders  # type: ignore[attr-defined]
         monkeypatch.setattr(feeders, "_holes_by_rhythm", no_circles)
         monkeypatch.setattr(feeders, "_holes_by_shape", no_circles)
+        monkeypatch.setattr(feeders, "_pocket_by_edges", no_edges)
         body = {
             "slot_id": "1",
             "nozzle_id": "N1",
@@ -455,6 +466,53 @@ def test_tape_whose_sprocket_holes_cannot_be_seen_is_picked_where_the_setup_says
         assert "no sprocket holes seen: picked where the feeder's setup says" in op["message"]
         landed = placed(lumen)[-1]
         assert (landed.x, landed.y) == pytest.approx((200.0, 260.0), abs=0.05)
+
+
+@pytest.mark.parametrize(
+    ("blind", "feeds", "said"),
+    [
+        (0, 2, "off the pick location) (pocket "),
+        (1, 3, "(fed once more to see a pocket) (pocket "),
+        (2, 4, "(fed 2 times more to see a pocket) (pocket "),
+        (99, 4, "(no pocket seen: picked where the feeder's setup says)"),
+    ],
+)
+def test_a_pocket_not_seen_after_feeding_on_is_looked_for_again(
+    lumen: TestClient, monkeypatch: pytest.MonkeyPatch, blind: int, feeds: int, said: str
+) -> None:
+    """A version 2 feeder stops its tape off the pick location, and after feeding on the
+    camera sees no pocket (on a real LumenPnP this paused the run, though the part was
+    0.5 mm from the pick location). It feeds and looks again, twice at most, then picks
+    where the setup says rather than stop."""
+    with connect(lumen) as s:
+        set_up(lumen, s)
+        service = feeders(lumen)
+        real_look, real_feed = service.locate_pocket, service.feed
+        looks: list[bool] = []
+        fed: list[float | None] = []
+
+        async def look(slot: Any) -> Any:
+            check = await real_look(slot)
+            looks.append(True)
+            if len(looks) == 1:
+                # A whole pocket short, so that feeding on leaves the simulated tape right.
+                return check.model_copy(update={"holes": 0, "along": -4.0})
+            if len(looks) <= 1 + blind:
+                raise NoSprocketHolesError("Slot 1: no sprocket holes found")
+            return check
+
+        async def feed(slot: Any, distance: float | None = None, **kwargs: Any) -> Any:
+            fed.append(distance)
+            return await real_feed(slot, distance, **kwargs)
+
+        monkeypatch.setattr(service, "locate_pocket", look)
+        monkeypatch.setattr(service, "feed", feed)
+        pick = {"slot_id": "1", "nozzle_id": "N1", "pick_correction": "top"}
+        op = ok(s.wait(s.post("/api/v1/placement/pick", pick)))
+        assert "fed 4 mm more" in op["message"] and said in op["message"], op["message"]
+        assert len(fed) == feeds, fed
+        parts = service.sim_parts
+        assert parts is not None and sorted(parts.held) == ["N1"] and parts.crashes == []
 
 
 def test_picking_from_an_empty_pocket_fails(lumen: TestClient) -> None:
@@ -523,6 +581,40 @@ def test_the_first_pick_finds_the_parts_top_by_touch() -> None:
 
         op = ok(s.wait(s.post("/api/v1/placement/pick", {"slot_id": "1", "nozzle_id": "N2"})))
         assert "by touch" not in op["message"]
+        parts = f.sim_parts
+        assert parts is not None and parts.crashes == []
+        assert sorted(parts.held) == ["N1", "N2"]
+
+
+@pytest.mark.parametrize(("setting", "press"), [(None, 0.3), (0.1, 0.1), (0.0, 0.0)])
+def test_later_picks_go_below_the_top_found_by_touch(
+    setting: float | None, press: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A part can jump up to a tip feeling slowly for it, so its top is found high. The next
+    pick goes a little below that (the profile's 0.3 mm, or the config's), and the height
+    kept stays as found, so picks do not creep down."""
+    machine: dict[str, Any] = {"profile": "lumenpnp-v4.1", "sim_part_height_error": -0.4}
+    if setting is not None:
+        machine["pick_press"] = setting
+    with TestClient(create_app(fast_config(machine=machine))) as client, connect(client) as s:
+        set_up(client, s)
+        f = feeders(client)
+        ok(s.wait(s.post("/api/v1/placement/pick", {"slot_id": "1", "nozzle_id": "N1"})))
+        top = f.part_top("1")
+        assert top is not None
+
+        service = client.app.state.ctx.machine  # type: ignore[attr-defined]
+        lower = service.lower_nozzle
+        heights: list[float] = []
+
+        async def watched(nozzle: Any, height: float, speed: float | None = None) -> None:
+            heights.append(height)
+            await lower(nozzle, height, speed)
+
+        monkeypatch.setattr(service, "lower_nozzle", watched)
+        ok(s.wait(s.post("/api/v1/placement/pick", {"slot_id": "1", "nozzle_id": "N2"})))
+        assert heights == [pytest.approx(top - press)]
+        assert f.part_top("1") == top
         parts = f.sim_parts
         assert parts is not None and parts.crashes == []
         assert sorted(parts.held) == ["N1", "N2"]
@@ -901,3 +993,71 @@ def test_a_part_no_way_of_looking_sees_is_given_up(
         assert op["status"] == "failed"
         assert "nor under other lights and ways of looking" in op["error"], op
         assert "Training it: training found no way of seeing" in op["error"], op
+
+
+def test_a_part_seen_a_quarter_turn_from_its_tape_is_not_placed_so(
+    lumen: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A squarish outline read the wrong way round finds the part turned about 90 degrees
+    from its tape's angle, further than a part in a pocket can turn: the look fails, and
+    the part is not placed a quarter turn wrong (on a real LumenPnP a SOT-23-6 was)."""
+    service = lumen.app.state.ctx.placement  # type: ignore[attr-defined]
+    measure = service._measure
+
+    async def quarter_turn(*args: Any, **kwargs: Any) -> Any:
+        look = await measure(*args, **kwargs)
+        return None if look is None else dataclasses.replace(look, angle=look.angle + 89.0)
+
+    monkeypatch.setattr(service, "_measure", quarter_turn)
+    with connect(lumen) as s:
+        set_up(lumen, s)
+        ok(s.wait(s.post("/api/v1/placement/pick", {"slot_id": "1", "nozzle_id": "N1"})))
+        op = s.wait(s.post("/api/v1/placement/align", {"nozzle_id": "N1"}))
+        assert op["status"] == "failed", op
+        assert "turned +89 degrees from the tape's angle" in op["error"], op["error"]
+        load = lumen.get("/api/v1/placement").json()["loads"][0]
+        assert load["alignment"] is None
+
+
+@pytest.mark.parametrize(
+    ("length", "width", "turned", "found"),
+    [
+        (0.85, 0.5, 48.0, False),  # nearly the whole part, across the angle it would get
+        (0.85, 0.5, 20.0, True),
+        (0.35, 0.95, 0.0, True),  # one end only: it lies across a part that is as it should be
+    ],
+)
+def test_a_poor_outline_lying_across_its_part_is_not_taken_for_it(
+    lumen: TestClient, length: float, width: float, turned: float, found: bool
+) -> None:
+    """An outline that is not the footprint's size gives an angle to the nearest quarter
+    turn. A part turned 48 degrees on the nozzle came out 42 the other way, and was placed
+    a quarter turn wrong (a real electrolytic capacitor, 2026-12-30): its long side tells."""
+    service = lumen.app.state.ctx.placement  # type: ignore[attr-defined]
+
+    async def vision(name: str, image: Any, *args: Any) -> Any:
+        return VISION_FUNCTIONS[name](image, *args)
+
+    async def look() -> Any:
+        camera = service._bottom_camera()
+        library = service._library()
+        part = library.find_part(service._loads["N1"].part_id)
+        view = service._view(camera, part, library, 1920)
+        assert view.pads is not None and view.size.x > view.size.y
+        image = np.zeros((1080, 1920, 3), np.uint8)
+        size = (view.size.x * length / view.mm_per_px, view.size.y * width / view.mm_per_px)
+        corners = cv2.boxPoints(((960.0, 540.0), size, 0.0))
+        sx, sy = service._machine.image_to_machine(camera, 1.0, 0.0)
+        along_picture = math.degrees(math.atan2(sy, sx))
+        cv2.fillPoly(image, [np.asarray(corners, np.int32)], (255, 255, 255))
+        nozzle = service._machine.profile.nozzles[0]
+        at = service._machine.nozzle_position(nozzle)
+        # The part expected ``turned`` degrees from how it lies in the picture.
+        expected = along_picture - turned
+        return await service._measure(view, image, at, expected, vision, 120, "outline")
+
+    with connect(lumen) as s:
+        set_up(lumen, s)
+        ok(s.wait(s.post("/api/v1/placement/pick", {"slot_id": "1", "nozzle_id": "N1"})))
+        seen = lumen.portal.call(look)  # type: ignore[union-attr]
+    assert (seen is not None) == found

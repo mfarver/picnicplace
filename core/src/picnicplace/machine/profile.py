@@ -518,6 +518,16 @@ class MachineProfile(ProfileModel):
             "nozzle without the travel to spare."
         ),
     )
+    pick_press: float = Field(
+        default=0.0,
+        ge=0,
+        le=1.0,
+        description=(
+            "How far below a part's top, as found by touch, the nozzle goes on later picks "
+            "(mm): a light part can jump up to a tip feeling slowly for it, so its top is "
+            "found a little high. 0 for a nozzle without the travel to spare."
+        ),
+    )
     feeder_bus: Literal["photon"] | None = Field(
         default=None,
         description="The feeders' bus: 'photon' for Opulo's Photon feeders over RS-485.",

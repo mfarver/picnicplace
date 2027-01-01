@@ -82,7 +82,11 @@ const STEPS: Step[] = [
         motion at once (as does an E-stop switch, if it has one; the LumenPnP has none).
       </p>
     ),
-    check: (c) => (c.machine ? c.machine.speed_scale <= 0.25 : null),
+    check: (c) =>
+      c.machine
+        ? Math.max(c.machine.speed_scale, ...Object.values(c.machine.axis_speed_scale ?? {})) <=
+          0.25
+        : null,
   },
   {
     id: "home",

@@ -1,3 +1,4 @@
+import os
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -17,6 +18,13 @@ from picnicplace.library import Library, Part
 from picnicplace.library.models import TapeKind, standard_tape
 
 TEST_PROFILE = Path(__file__).parent / "profiles" / "test-machine.toml"
+
+if os.environ.get("PYTEST_XDIST_WORKER"):
+    # Run in parallel (pytest -n), each worker is one of many: OpenCV's own threads in
+    # every worker would only fight over the same cores.
+    import cv2
+
+    cv2.setNumThreads(1)
 
 
 def fast_config(**overrides: Any) -> Config:

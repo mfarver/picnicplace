@@ -11,13 +11,14 @@ make setup     # install core (uv) and Studio (npm) dependencies
 make core      # build the Studio, run the core with the simulator at http://127.0.0.1:7420
 make api       # after changing any API model or route: regenerate the OpenAPI document
                # and the Studio's types, and commit them
-make check     # everything CI runs: ruff, ruff format --check, pyright (strict), pytest,
-               # eslint, tsc, vitest, and the Studio build
+make check     # everything CI runs: ruff, ruff format --check, pyright (strict), pytest
+               # (in parallel, -n auto), eslint, tsc, vitest, and the Studio build
 make panel     # build the control panel's firmware in Espressif's ESP-IDF container
 ```
 
-Run a few core tests: `cd core && uv run pytest -q tests/test_placement.py`. No hardware is
-needed: the tests and `make core` use the simulator.
+Run a few core tests: `cd core && uv run pytest -q tests/test_placement.py`; all of them
+in parallel, about a minute and a half: `uv run pytest -n auto`. No hardware is needed:
+the tests and `make core` use the simulator.
 
 ## Rules
 

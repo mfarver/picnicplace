@@ -36,8 +36,9 @@ consecutive picks come from the same tape.
 
 **Problems.** A pick that comes up empty is tried again, feeding the next part, up to
 ``PICK_ATTEMPTS`` times. A part bottom vision cannot find goes to the discard bin, and
-its placement is tried again later; with no discard location, the run parks the head and
-pauses for the operator to take the part off and say so (Part removed). A feeder
+its placement is tried again later; with no discard location, or a part that stays on the
+tip there, the run parks the head and pauses for the operator to take the part off and say
+so (Part removed). A feeder
 problem on one nozzle's pick (nothing picked after the tries, a pocket or strip it cannot
 use) lets the other nozzles pick, places every part held, and then pauses for it. Anything
 else pauses the run at once, with the parts already picked left on their nozzles: fix the
@@ -86,7 +87,7 @@ from pydantic import Field, computed_field
 from picnicplace.calibration import current, run_issues
 from picnicplace.camera.source import Image
 from picnicplace.camera.synthetic import BoardScene
-from picnicplace.feeders.service import FeederService, FeedersState, rotate
+from picnicplace.feeders.service import FeederService, FeedersState, FixedFeederState, rotate
 from picnicplace.feeders.setup import PickCorrection
 from picnicplace.job.footprint_check import footprint_mismatch
 from picnicplace.job.layout import Issue, MachinePlacement, layout
@@ -107,7 +108,7 @@ from picnicplace.machine.errors import (
 from picnicplace.machine.profile import MachineProfile, Point, Rect
 from picnicplace.machine.service import MachineService
 from picnicplace.machine.sniff import floor_message, sniff
-from picnicplace.placement import MispickError, PlacementService
+from picnicplace.placement import MispickError, PlacementError, PlacementService
 from picnicplace.schemas import Operation, WireModel
 from picnicplace.storage import write_atomic
 from picnicplace.vision.placed import (
@@ -647,27 +648,62 @@ def _source(slot_id: str) -> str:
 def short_reels(items: list[RunItem], feeders: FeedersState) -> list[Issue]:
     """A warning for each feeder whose reel, as counted, has fewer parts left than the
     placements planned from it."""
-    needed: dict[str, int] = {}
+    needed: dict[str, list[RunItem]] = {}
     for item in items:
         if item.status == "pending" and item.slot_id is not None:
-            needed[item.slot_id] = needed.get(item.slot_id, 0) + 1
+            needed.setdefault(item.slot_id, []).append(item)
     issues: list[Issue] = []
     for s in feeders.slots:
         a = s.feeder.assignment if s.feeder else None
-        n = needed.get(s.slot.id, 0)
-        if a is None or a.reel_left is None or n <= a.reel_left:
+        takes = needed.get(s.slot.id, [])
+        if a is None or a.reel_left is None or len(takes) <= a.reel_left:
             continue
         issues.append(
             Issue(
                 severity="warning",
+                shortage=True,
                 message=(
                     f"{s.slot.label}'s reel of {a.part_id} has {a.reel_left} parts left by its "
-                    f"count, and the job places {n} from it: load a fuller reel, or splice on "
-                    "more and set its count (Feeders workspace)"
+                    f"count, and the job places {len(takes)} from it, so "
+                    f"{_short_refs(takes[a.reel_left :])} would wait: load a fuller reel, or "
+                    "splice on more and set its count (Feeders workspace)"
                 ),
             )
         )
     return issues
+
+
+def uncounted_reels(items: list[RunItem], feeders: FeedersState) -> list[Issue]:
+    """One warning naming the feeders the run picks from whose reel has no count: the plan
+    cannot tell whether they hold enough."""
+    used = {i.slot_id for i in items if i.status == "pending" and i.slot_id is not None}
+    slots = [
+        s.slot.label
+        for s in feeders.slots
+        if s.slot.id in used
+        and s.feeder is not None
+        and s.feeder.assignment is not None
+        and s.feeder.assignment.reel_left is None
+    ]
+    if not slots:
+        return []
+    shown = ", ".join(slots[:8]) + (f", and {len(slots) - 8} more" if len(slots) > 8 else "")
+    return [
+        Issue(
+            severity="warning",
+            message=(
+                f"{shown}: {'this reel has' if len(slots) == 1 else 'these reels have'} no "
+                "count, so the plan cannot tell whether they hold enough. Look at them before "
+                "starting, or set their counts (Feeders workspace)"
+            ),
+        )
+    ]
+
+
+def _short_refs(items: list[RunItem]) -> str:
+    """The placements a shortage holds up, as the operator names them."""
+    refs = [f"{i.ref}{f' (board {i.copy_id})' if i.copy_id else ''}" for i in items]
+    return ", ".join(refs[:6]) + (f", and {len(refs) - 6} more" if len(refs) > 6 else "")
 
 
 def blocked_issues(items: list[RunItem]) -> list[Issue]:
@@ -706,6 +742,7 @@ def plan_job(
             continue
         loaded.setdefault(a.part_id, []).append((s.slot.id, [s.pick]))
     on_bed: set[str] = set()
+    searched: list[FixedFeederState] = []
     for f in feeders.fixed:
         if f.feeder.part_id is None or not f.feeder.enabled:
             continue
@@ -721,13 +758,7 @@ def plan_job(
                 "sniff_heights in the config to find it by touch)"
             )
         elif f.feeder.pick_height is None and f.feeder.kind == "strip":
-            issues.append(
-                Issue(
-                    severity="warning",
-                    message=f"{f.id} has no pick height: its first pick searches down from "
-                    "safe Z for its parts' top, which is slow; setting the height is quicker",
-                )
-            )
+            searched.append(f)
         if problem:
             issues.append(Issue(severity="warning", message=f"{f.id} is not used: {problem}"))
             continue
@@ -839,6 +870,7 @@ def plan_job(
 
     issues += blocked_issues(items)
     issues += short_reels(items, feeders)
+    issues += uncounted_reels(items, feeders)
 
     def key(i: RunItem) -> str:
         return i.ref + (i.copy_id or "")
@@ -955,18 +987,33 @@ def plan_job(
             issues.append(Issue(severity="warning", message=f.warning))
     # Strips and trays that will run out.
     for f in feeders.fixed:
-        takes = sum(1 for i in items if i.status == "pending" and i.slot_id == f.id)
-        if takes > f.remaining:
+        takes = [i for i in items if i.status == "pending" and i.slot_id == f.id]
+        if len(takes) > f.remaining:
             issues.append(
                 Issue(
                     severity="warning",
+                    shortage=True,
                     message=(
-                        f"{f.id} has {f.remaining} part{'s' if f.remaining != 1 else ''} "
-                        f"left and this job takes {takes}: the run will pause for you to "
-                        "refill it"
+                        f"{f.id} ({f.feeder.label}) has {f.remaining} "
+                        f"part{'s' if f.remaining != 1 else ''} left and this job takes "
+                        f"{len(takes)}, so {_short_refs(takes[f.remaining :])} would wait: "
+                        "refill it before starting, or the run will pause for you to"
                     ),
                 )
             )
+    # Strips whose parts' top is found by touch: one line for all of them.
+    slow = [f.id for f in searched if f.feeder.part_id in used]
+    if slow:
+        issues.append(
+            Issue(
+                severity="warning",
+                message=(
+                    f"{', '.join(slow)} {'has' if len(slow) == 1 else 'have'} no pick height: "
+                    "the first pick from each searches down for its parts' top from 4 mm "
+                    "above the board's height, which is slow; setting the heights is quicker"
+                ),
+            )
+        )
     chosen = choose_fiducials(fiducials)
     if not chosen and result.placements:
         issues.append(
@@ -1010,7 +1057,8 @@ def plan_job(
         items=items,
         parts=sorted(needs.values(), key=lambda n: (n.problem is None, n.part_id or "")),
         fiducials=len(chosen),
-        issues=issues,
+        # Errors first, then what will run out, then the rest, each in the order found.
+        issues=sorted(issues, key=lambda i: (i.severity != "error", not i.shortage)),
         nozzles=[n.id for n in profile.nozzles],
     )
 
@@ -1276,6 +1324,7 @@ class JobRunner:
             )
         if not any(i.status == "pending" for i in plan.items):
             raise RunError("the job has nothing to place")
+        self._machine.check_vacuum()
         held = [load.nozzle for load in self._placement.state().loads]
         if held:
             raise RunError(
@@ -1366,6 +1415,7 @@ class JobRunner:
         run = self._need_run()
         if run.status != "paused":
             raise RunError(f"the run is {run.status}, not paused")
+        self._machine.check_vacuum()
         if self._job is None:
             # Read back after a restart: the job comes from its revision again.
             try:
@@ -1583,10 +1633,13 @@ class JobRunner:
                     await self._rescan(run)
                 run.message = "finding the board's fiducials"
                 run.current = RunStep(stage="board", action="finding_fiducials")
-                run.fix = await self._find_board(run)
+                fix = await self._find_board(run)
                 found = run.message
                 run.current = RunStep(stage="board", action="measuring_board")
-                run.board_z = await self._measure_board(run, run.fix)
+                run.board_z = await self._measure_board(run, fix)
+                # Kept only once its top is known: if that fails (the board sits high, say),
+                # the operator moves the board, and a resume must find and touch it again.
+                run.fix = fix
                 if run.board_z is not None:
                     found = f"{found}; {run.message}"
                 run.current = None
@@ -1779,6 +1832,10 @@ class JobRunner:
         slot = feeders.slot(slot_id)
         if feeders.fiducial_offset(feeders.bank(slot))[0] is None:
             return  # feeders without a known fiducial: picks go where the setup says
+        if feeders.taught_for_feeder(slot):
+            # Taught by eye for this feeder (a version 2 Photon feeder has no fiducial).
+            run.located.append(slot_id)
+            return
         run.message = f"finding the feeder fiducial at {slot.label.lower()}"
         run.current = RunStep(stage="item", action="finding_feeder", index=index)
         moved = await feeders.locate_feeder(slot)
@@ -1988,7 +2045,14 @@ class JobRunner:
                         "placement. Set a discard location (Calibration panel, Machine "
                         "workspace), and the run will do this itself."
                     ) from e
-                await self._placement.discard(nozzle)
+                try:
+                    await self._placement.discard(nozzle)
+                except PlacementError as stuck:
+                    # Still on the tip: parked out of the way, for the operator to take
+                    # off (Part removed); then the placement is picked again.
+                    item.discards += 1
+                    item.note = f"bottom vision failed ({e}), and {stuck}"
+                    raise RunError(f"{item.ref}: {stuck}") from stuck
                 del run.held[nozzle_id]
                 del batch[nozzle_id]
                 item.discards += 1

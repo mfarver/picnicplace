@@ -275,11 +275,12 @@ def test_teaching_a_strips_last_part_counts_its_parts(lumen: TestClient) -> None
         assert lumen.get("/api/v1/feeders").json()["fixed"][0]["feeder"]["columns"] == 8
 
 
-def test_a_strip_with_no_pick_height_is_searched_for_from_safe_z() -> None:
+def test_a_strip_with_no_pick_height_is_searched_for_from_above_the_board() -> None:
     """The strip's holder lifts its tape 3 mm above where its parts would lie on the
     board's plane, and no pick height is set: going to that plane's height would press
-    into them. The first pick steps down from safe Z until it seals on the part's top,
-    and keeps that height for the next picks."""
+    into them. The first pick steps down from a little above that plane (not from safe Z,
+    which took over a minute on a real machine) until it seals on the part's top, and
+    keeps that height for the next picks."""
     config = fast_config(
         machine={"profile": "lumenpnp-v4.1", "sim_part_height_error": 3.0},
         presence={"heartbeat_timeout_s": 300.0},
@@ -289,7 +290,9 @@ def test_a_strip_with_no_pick_height_is_searched_for_from_safe_z() -> None:
         move_to_bed(client, s, "EX-C0805-1U", strip())
         plan = s.post("/api/v1/run/plan", {"job_id": "demo"}).json()
         warnings = [i["message"] for i in plan["issues"] if i["severity"] == "warning"]
-        assert any(w.startswith("T1 has no pick height: its first pick searches") for w in warnings)
+        assert any(
+            w.startswith("T1 has no pick height: the first pick from each") for w in warnings
+        )
 
         op = ok(s.wait(s.post("/api/v1/placement/pick", {"slot_id": "T1", "nozzle_id": "N1"})))
         assert "no pick height set: found the part's top at Z" in op["message"], op["message"]
@@ -335,11 +338,14 @@ def empty_tray_run(client: TestClient, s: Session) -> dict[str, Any]:
     assert s.post("/api/v1/feeders/fixed/T1/refill", {"picked": 2}).json()["remaining"] == 0
 
     plan = s.post("/api/v1/run/plan", {"job_id": "demo"}).json()
-    warnings = [i["message"] for i in plan["issues"] if i["severity"] == "warning"]
-    assert (
-        "T1 has 0 parts left and this job takes 1: the run will pause for you to refill it"
-        in warnings
+    warnings = [i for i in plan["issues"] if i["severity"] == "warning"]
+    # What will run out comes first, flagged, naming the placement that would wait.
+    assert warnings[0]["shortage"] is True, warnings
+    assert warnings[0]["message"] == (
+        "T1 (SOIC tray) has 0 parts left and this job takes 1, so C1 (board 1) would wait: "
+        "refill it before starting, or the run will pause for you to"
     )
+    assert not any(w["shortage"] for w in warnings[1:])
 
     op = s.wait(s.post("/api/v1/run/start", {"job_id": "demo", "skip_blocked": True}))
     assert op["status"] == "failed"

@@ -66,6 +66,24 @@ def test_version_2_pockets_found_by_their_edges(
     assert found.along * MM_PER_PX == pytest.approx(expected, abs=0.15)
 
 
+@pytest.mark.parametrize(
+    ("name", "along", "across"),
+    [
+        ("land-diode", 1.40, 2.70),  # SOD-323 diodes, black in black embossed tape
+        ("land-1206", 1.75, 4.05),  # 1206 resistors
+    ],
+)
+def test_the_land_between_two_pockets_is_not_taken_for_one(
+    name: str, along: float, across: float
+) -> None:
+    """A pocket about half a pitch long is as long as the land beside it, and edged the
+    same way. In these looks the part lay at the pick location, and the land 2 mm from it
+    was picked instead, and came up empty (a real LumenPnP, 2026-12-18)."""
+    found = _find(_frame(name), PICK, MM_PER_PX, along, across)
+    assert found is not None
+    assert found.along * MM_PER_PX == pytest.approx(0.0, abs=0.45)
+
+
 def test_a_pocket_half_a_pitch_off_is_either_neighbor() -> None:
     """A 1206 resistor's black embossed tape stopped with the pick between two pockets,
     2 mm from each: the one found is one of the two."""

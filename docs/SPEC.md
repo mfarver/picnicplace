@@ -734,7 +734,11 @@ correction. Implementations:
     outline along the tape plus 0.05 to 0.6 mm (the land between pockets is edged the same
     way, and is the pitch less a pocket long), and taken if those edges are on average six
     times as sharp as the line's median edge (on a real machine's version 2 feeders 9 to 27;
-    on the bed beside them under 4.3). On paper tape whose holes show, it agreed with them
+    on the bed beside them under 4.3). Where the land is itself about as long as the
+    pocket looked for (a 1206 or a SOD-323 on 4 mm pitch), its edges fit as well: whichever
+    of the two has more to see in it (contrast and grain) is the pocket, for the land is
+    plain. Before, a real machine's picks often went to the land 2 mm from a part lying
+    where it should, and came up empty. On paper tape whose holes show, it agreed with them
     within 0.12 mm. A pocket so found more than 1 mm from the pick location is fed to it
     (the feeder moves its tape the rest of the way, to a tenth of a millimeter), not picked
     where it is: toward the window's ends the cover film or the window's edge may lie over

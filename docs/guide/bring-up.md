@@ -219,7 +219,23 @@ On the setup wizard's third stop:
 
 - [ ] Jog the top camera over the middle of the discard tray (or wherever rejected parts
       should go) and click **Set discard here**. A run drops a part the bottom camera
-      cannot find there, then tries that placement again.
+      cannot find there, checks with the vacuum that it let go, then tries that
+      placement again. A part that clings to the tip is let go once more, after the
+      nozzle jerks down and up three times and turns a quarter turn; if it is still
+      there, the run pauses with the nozzles raised: take it off and click **Part
+      removed**. To have parts taken down to 2 mm above the tray's floor before they
+      are let go, give the location the floor's height as `z` (in the config's
+      `[[machine.locations]]`, or the local profile). If the floor is out of the
+      nozzle's reach, give a height that lets parts go just above the bottom of its
+      travel: on a LumenPnP whose discard dish sat on the bed, N1 touched nothing at
+      Z −28.0, and `z = -30.0` lets an 0603 go at about −26.7.
+
+      Some parts cling without any vacuum, by static or by something on their tops: on
+      that LumenPnP, Vishay CRCW 0603 resistors stayed on an N045 tip with its air line
+      pulled off, until the tip was tapped with a grounded tool. Shaking freed one reel's
+      parts and not another's; Panasonic ERJ parts let go at once. Placing is not
+      affected: the paste holds the part, and the check after placing would catch one
+      that came back up.
 - [ ] Jog it to a spot out of your way where the head can wait, and click **Set park
       here**. A run that needs you (a strip or tray to refill, a part to take off a
       nozzle) moves the head there first.
@@ -439,8 +455,8 @@ effect at once. The reset button next to one forgets it.
       them. Check them, then **Resume**. A jammed feeder or a failed pick pauses the run
       once the parts already on the other nozzles are placed; fix it and resume, or skip
       that placement. A part the bottom camera cannot find goes to the discard location;
-      without one, the run pauses: take the part off the nozzle, click **Part removed**,
-      and resume to pick it again.
+      without one, or if the part will not leave the tip there, the run pauses: take the
+      part off the nozzle, click **Part removed**, and resume to pick it again.
 - [ ] A pause that asks you to do something (a problem, or **Pause**) moves the head out
       of the way first, as for a refill below, and so does the end of a run, finished or
       stopped, for the board to come off. Why it paused shows in a red panel at the

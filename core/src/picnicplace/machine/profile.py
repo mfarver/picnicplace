@@ -230,7 +230,11 @@ class Location(ProfileModel):
     kind: Literal["homing_fiducial", "fiducial", "tip_holder", "discard", "park", "paper_pad"]
     position: Point
     z: float | None = Field(
-        default=None, description="Height of the surface, where it matters (fiducials)."
+        default=None,
+        description=(
+            "Height of the surface, where it matters: fiducials; and the discard bin, "
+            "where a part is let go just above it (none: from travel height)."
+        ),
     )
     diameter: float | None = Field(
         default=None, gt=0, description="Fiducials: the round mark's diameter in mm."

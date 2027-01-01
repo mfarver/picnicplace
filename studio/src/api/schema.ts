@@ -4126,7 +4126,7 @@ export interface components {
             style: "dot" | "lumenpnp-datum";
             /**
              * Z
-             * @description Height of the surface, where it matters (fiducials).
+             * @description Height of the surface, where it matters: fiducials; and the discard bin, where a part is let go just above it (none: from travel height).
              */
             z: number | null;
         };

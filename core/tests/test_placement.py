@@ -11,6 +11,8 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,6 +21,7 @@ from picnicplace.feeders.photon import Command, Packet
 from picnicplace.feeders.service import FeederService
 from picnicplace.library import Footprint, Pad, Part, Size
 from picnicplace.machine.errors import NoSprocketHolesError
+from picnicplace.recorder import VISION_FUNCTIONS
 from picnicplace.simparts import PlacedPart
 from tests.conftest import Session, connect, fast_config, put_taped
 
@@ -933,3 +936,47 @@ def test_a_part_seen_a_quarter_turn_from_its_tape_is_not_placed_so(
         assert "turned +89 degrees from the tape's angle" in op["error"], op["error"]
         load = lumen.get("/api/v1/placement").json()["loads"][0]
         assert load["alignment"] is None
+
+
+@pytest.mark.parametrize(
+    ("length", "width", "turned", "found"),
+    [
+        (0.85, 0.5, 48.0, False),  # nearly the whole part, across the angle it would get
+        (0.85, 0.5, 20.0, True),
+        (0.35, 0.95, 0.0, True),  # one end only: it lies across a part that is as it should be
+    ],
+)
+def test_a_poor_outline_lying_across_its_part_is_not_taken_for_it(
+    lumen: TestClient, length: float, width: float, turned: float, found: bool
+) -> None:
+    """An outline that is not the footprint's size gives an angle to the nearest quarter
+    turn. A part turned 48 degrees on the nozzle came out 42 the other way, and was placed
+    a quarter turn wrong (a real electrolytic capacitor, 2026-12-30): its long side tells."""
+    service = lumen.app.state.ctx.placement  # type: ignore[attr-defined]
+
+    async def vision(name: str, image: Any, *args: Any) -> Any:
+        return VISION_FUNCTIONS[name](image, *args)
+
+    async def look() -> Any:
+        camera = service._bottom_camera()
+        library = service._library()
+        part = library.find_part(service._loads["N1"].part_id)
+        view = service._view(camera, part, library, 1920)
+        assert view.pads is not None and view.size.x > view.size.y
+        image = np.zeros((1080, 1920, 3), np.uint8)
+        size = (view.size.x * length / view.mm_per_px, view.size.y * width / view.mm_per_px)
+        corners = cv2.boxPoints(((960.0, 540.0), size, 0.0))
+        sx, sy = service._machine.image_to_machine(camera, 1.0, 0.0)
+        along_picture = math.degrees(math.atan2(sy, sx))
+        cv2.fillPoly(image, [np.asarray(corners, np.int32)], (255, 255, 255))
+        nozzle = service._machine.profile.nozzles[0]
+        at = service._machine.nozzle_position(nozzle)
+        # The part expected ``turned`` degrees from how it lies in the picture.
+        expected = along_picture - turned
+        return await service._measure(view, image, at, expected, vision, 120, "outline")
+
+    with connect(lumen) as s:
+        set_up(lumen, s)
+        ok(s.wait(s.post("/api/v1/placement/pick", {"slot_id": "1", "nozzle_id": "N1"})))
+        seen = lumen.portal.call(look)  # type: ignore[union-attr]
+    assert (seen is not None) == found

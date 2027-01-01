@@ -33,7 +33,7 @@ held part keeps its angle relative to the nozzle, so turning the nozzle turns th
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -155,6 +155,13 @@ FIT_RESIDUAL_MM = 0.15
 """Pads fitted with more than this left over (root mean square) are reported."""
 SIZE_TOLERANCE = 0.35
 """A part seen more than this fraction larger or smaller than its pads is reported."""
+WHOLE_LENGTH = 0.65
+WHOLE_WIDTH = 0.45
+"""An outline at least this much of a footprint's length and width is round a whole part,
+if a poorly seen one, and its longer side is the part's; a smaller one may be round one end
+of a chip or one row of leads. On a real LumenPnP a 6.3 mm electrolytic capacitor, only its
+two terminals bright (7.6 x 0.8 mm of 8.9 x 1.6), had turned 48 degrees on the nozzle, and
+was placed a quarter turn wrong; the many 0603s seen by one end only were placed right."""
 ELONGATED = 1.2
 """An outline longer than this times its width has two ways round, not four: its longer
 side is told from its shorter."""
@@ -380,6 +387,29 @@ def outline_matched(
         if off <= SIZE_TOLERANCE and (best is None or off < best[0]):
             best = (off, size, about_body)
     return (best[1], best[2]) if best is not None else (None, False)
+
+
+def _whole(measured: tuple[float, float], sizes: Sequence[Size | Point | None]) -> bool:
+    """Whether an outline that matched none of a part's ``sizes`` is still long, and large
+    enough to be round the whole part, not one of its ends or one row of its leads (those
+    lie across the part's long side when the part itself is as it should be)."""
+    short, long = sorted(measured)
+    return long > ELONGATED * short and any(
+        long >= WHOLE_LENGTH * max(size.x, size.y) and short >= WHOLE_WIDTH * min(size.x, size.y)
+        for size in sizes
+        if size is not None
+    )
+
+
+def _long_way(body: Size | None, pads: Point | None) -> float | None:
+    """Which way a footprint's long side lies, in degrees (0 along X, 90 along Y); None if
+    it has none, or its body's and its pads' lie across each other."""
+    ways = {
+        0.0 if size.x > size.y else 90.0
+        for size in (Point(x=body.x, y=body.y) if body is not None else None, pads)
+        if size is not None and _elongated(size)
+    }
+    return ways.pop() if len(ways) == 1 else None
 
 
 def _footprint_center(part: Part | None, library: Library | None) -> tuple[Point, Point] | None:
@@ -1250,16 +1280,34 @@ class PlacementService:
                 )
             return Look(center, seen, angle, note, "pads", flipped, residual, not missing)
         assert box is not None
-        dx, dy = self._machine.image_to_machine(
-            camera, (box.u - w / 2) * mm_per_px, (box.v - h / 2) * mm_per_px
-        )
-        seen = Point(x=dx, y=dy)
-        measured = (box.width * mm_per_px, box.height * mm_per_px)
         # What the outline is round: the part's body (a white chip's, lit), or its
         # pads' metal (a black body unseen against the nozzle).
         body = footprint.body if footprint is not None else None
         size = view.size
-        outline, about_body = outline_matched(measured, body, size if view.pads else None)
+        pads = size if view.pads else None
+        measured = (box.width * mm_per_px, box.height * mm_per_px)
+        outline, about_body = outline_matched(measured, body, pads)
+        beside = False
+        sizes = [(s.x / mm_per_px, s.y / mm_per_px) for s in (body, pads) if s is not None]
+        if outline is None and sizes:
+            # Something bright beside the part, such as a reflection, may be in its outline.
+            alone: PartBox | None = await vision(
+                "find_part_beside",
+                image,
+                view.search,
+                threshold,
+                view.speck,
+                sizes,
+                SIZE_TOLERANCE,
+            )
+            if alone is not None:
+                box, beside = alone, True
+                measured = (box.width * mm_per_px, box.height * mm_per_px)
+                outline, about_body = outline_matched(measured, body, pads)
+        dx, dy = self._machine.image_to_machine(
+            camera, (box.u - w / 2) * mm_per_px, (box.v - h / 2) * mm_per_px
+        )
+        seen = Point(x=dx, y=dy)
         # The outline's longer side, from image directions to machine ones, against the
         # footprint's: a long part has two ways round, a square one four.
         long_side = box.angle if box.width >= box.height else box.angle + 90
@@ -1268,6 +1316,19 @@ class PlacementService:
         along = 0.0 if outline is None or outline.x >= outline.y else 90.0
         period = 180.0 if outline is not None and _elongated(outline) else 90.0
         angle = nearest_angle(math.degrees(math.atan2(sy, sx)) - along, expected, period)
+        if outline is None:
+            along_long = _long_way(body, pads)
+            if along_long is not None and _whole(measured, (body, pads)):
+                # The part has a long side and so does what was seen: if that lies nearer
+                # across the angle taken than along it, the angle is a quarter turn wrong.
+                off = wrap(2 * (math.degrees(math.atan2(sy, sx)) - along_long - angle)) / 2
+                if abs(off) > 45.0:
+                    log.warning(
+                        "a part's outline measures %.2f x %.2f mm, not its footprint's size, and "
+                        "lies across the angle it would be placed at: not taken for the part",
+                        *measured,
+                    )
+                    return None
         center = Point(x=nozzle_at.x + dx, y=nozzle_at.y + dy)
         if view.pads is not None and not about_body:
             # Round the pads: the part's origin may not be their center.
@@ -1295,6 +1356,8 @@ class PlacementService:
                 if symmetric_half_turn(footprint)
                 else ", so which way round it is was taken from the tape."
             )
+        if beside:
+            note += " Something bright beside it was left out."
         return Look(center, seen, angle, note, "outline", False, error, outline is not None)
 
     async def align(self, nozzle: Nozzle, place_angle: float | None = None) -> str:

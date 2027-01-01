@@ -143,6 +143,11 @@ EDGE_POCKET_SHIFT_MM = 1.0
 to this far from the pick location is picked where it is; one further off is fed to the
 pick location. On a real machine those feeders stopped 1.4 to 2.0 mm off, at times with
 the part still under the cover film."""
+EDGE_LOOK_FEEDS = 2
+"""When no pocket is seen after feeding on, the run feeds and looks again up to this many
+times before picking where the feeder's setup says. The same tape looked at twice reads the
+same, but the next pocket may read better: on a real machine's version 2 feeder one look
+scored 4.3 (5.0 is needed) and the next, a feed later, 5.1."""
 SPECK_FRACTION = 0.25
 """Bottom vision leaves out bright specks smaller than this fraction of the part's
 smallest pad, such as a wound inductor's wire ends."""
@@ -666,19 +671,19 @@ class PlacementService:
                 behind = round(behind, 1)
                 check_along = check.along
                 unanswered = await self._feed(slot, distance=behind) or unanswered
-                check = await self._feeders.locate_pocket(slot)
-                self._check_loose(slot.label, check)
+                check, late, more = await self._look_again(slot)
+                unanswered = late or unanswered
                 fed = (
                     f" (fed {behind:g} mm more: the feeder had stopped its pocket "
-                    f"{check_along:+.2f} mm off the pick location)"
+                    f"{check_along:+.2f} mm off the pick location){more}"
                 )
-            if check.part is False:
+            if check is not None and check.part is False:
                 # An empty pocket: feed once and look again.
                 unanswered = await self._feed(slot) or unanswered
-                check = await self._feeders.locate_pocket(slot)
-                self._check_loose(slot.label, check)
-                fed += " (fed once past an empty pocket)"
-                if check.part is False:
+                check, late, more = await self._look_again(slot)
+                unanswered = late or unanswered
+                fed += f" (fed once past an empty pocket){more}"
+                if check is not None and check.part is False:
                     # Seen empty twice: a part the camera cannot tell from an empty pocket
                     # (a gray ceramic capacitor in paper tape looks like one), or the reel's
                     # empty leader. The vacuum tells which: a pick that comes up empty is
@@ -688,8 +693,13 @@ class PlacementService:
                         " (fed once past an empty pocket; the next looked empty too, and was "
                         "tried anyway)",
                     )
-            at = check.at
-            found = f" (pocket {check.along:+.2f} mm along, {check.across:+.2f} mm across)"
+            if check is None:
+                # Still not seen: as when the first look sees nothing.
+                at, found = self._learned(slot.id, base)
+                found += " (no pocket seen: picked where the feeder's setup says)"
+            else:
+                at = check.at
+                found = f" (pocket {check.along:+.2f} mm along, {check.across:+.2f} mm across)"
         elif how == "bottom":
             at, found = self._learned(slot.id, base)
         tape = self._feeders.tape_of(part)
@@ -713,6 +723,24 @@ class PlacementService:
         what = part.id if part else "a part"
         note = f" ({unanswered}; the part was there all the same)" if unanswered else ""
         return f"{nozzle.id} picked {what} from {slot.label}{fed}{found}{top}{why}{note}."
+
+    async def _look_again(self, slot: Slot) -> tuple[PocketCheck | None, str, str]:
+        """Look at a slot's pocket after feeding on. If none is seen, feed and look again,
+        up to ``EDGE_LOOK_FEEDS`` times. Returns the pocket (None if never seen), what to
+        say of a feed the feeder did not answer, and a note of the feeds it took."""
+        unanswered = ""
+        for feeds in range(EDGE_LOOK_FEEDS + 1):
+            if feeds:
+                unanswered = await self._feed(slot) or unanswered
+            try:
+                check = await self._feeders.locate_pocket(slot)
+            except NoSprocketHolesError as e:
+                log.info("%s (look %d of %d)", e, feeds + 1, EDGE_LOOK_FEEDS + 1)
+                continue
+            self._check_loose(slot.label, check)
+            times = "once" if feeds == 1 else f"{feeds} times"
+            return check, unanswered, f" (fed {times} more to see a pocket)" if feeds else ""
+        return None, unanswered, f" (fed {EDGE_LOOK_FEEDS} times more and saw no pocket)"
 
     async def _feed(
         self,

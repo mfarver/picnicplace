@@ -735,7 +735,9 @@ correction. Implementations:
     within 0.12 mm. A pocket so found more than 1 mm from the pick location is fed to it
     (the feeder moves its tape the rest of the way, to a tenth of a millimeter), not picked
     where it is: toward the window's ends the cover film or the window's edge may lie over
-    the part. Parts lying loose are not looked for there: without the holes, the window's
+    the part. If no pocket is seen after feeding on, it feeds and looks again, twice at most,
+    then picks where the feeder's setup says, for the vacuum and the bottom camera to check,
+    rather than pause the run. Parts lying loose are not looked for there: without the holes, the window's
     edge is not told from a part's. That finds holes half covered by a strip
     holder's rail (two real strips), but only along the tape: across, the pocket stays
     where the strip was taught. A strip's first and last parts must be taught the way its

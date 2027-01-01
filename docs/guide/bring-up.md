@@ -251,6 +251,12 @@ On the setup wizard's third stop:
       parts and not another's; Panasonic ERJ parts let go at once. Placing is not
       affected: the paste holds the part, and the check after placing would catch one
       that came back up.
+
+      Every nozzle must reach the spot: on a LumenPnP, N1 sits about 24 mm left of the
+      top camera, so with the camera over X 425 N1 would need the head at X 449, past the
+      end of its travel. A spot a nozzle cannot reach is refused, naming the nozzle and
+      the X and Y it reaches; a run whose discard location is out of a nozzle's reach is
+      warned about before it starts.
 - [ ] Jog it to a spot out of your way where the head can wait, and click **Set park
       here**. A run that needs you (a strip or tray to refill, a part to take off a
       nozzle) moves the head there first.

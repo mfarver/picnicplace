@@ -78,6 +78,14 @@ def test_the_discard_location_is_set_where_the_camera_looks(tmp_path: Path) -> N
         assert r.status_code == 409 and "home the machine" in r.json()["detail"]
 
         s.home()
+        # Where one nozzle cannot reach: refused, naming it (the run could not throw away
+        # a part that nozzle holds).
+        s.move(X=425.45, Y=136.57)
+        r = s.put("/api/v1/machine/locations/discard", {})
+        assert r.status_code == 422 and "N1 reaches X -23.8 to 409.2" in r.json()["detail"]
+        assert not client.app.state.ctx.placement.can_discard()  # type: ignore[attr-defined]
+
+        s.move(X=300, Y=136.57)
         here = client.app.state.ctx.machine.camera_position()  # type: ignore[attr-defined]
         r = s.put("/api/v1/machine/locations/discard", {})
         assert r.status_code == 200, r.json()

@@ -1313,7 +1313,8 @@ export interface paths {
         /**
          * Set Location
          * @description Set this machine's discard, park or paper pad location, by default to where the top
-         *     camera is looking. It takes effect at once, and is kept in the local profile.
+         *     camera is looking. It takes effect at once, and is kept in the local profile. A discard
+         *     location must be where every nozzle can reach.
          */
         put: operations["set_location_api_v1_machine_locations__kind__put"];
         post?: never;

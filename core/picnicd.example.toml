@@ -81,6 +81,9 @@ sim_time_scale = 1.0       # Simulator and fake firmware: 10 runs ten times fast
 # sim_part_height_error = -0.4
 speed_scale = 1.0          # Cap moves at this fraction of full speed. Use 0.25 when
                            # bringing up a machine. Homing speed is the firmware's.
+# An axis's own fraction of full speed, in place of speed_scale; a move is capped by the
+# slowest of its axes. Z a little slower than X and Y, say:
+# axis_speed_scale = { Z = 0.7 }
 # How picks are kept centered on the parts (a run or a single pick can choose again):
 # "top": the top camera finds each tape pocket from its sprocket holes before the pick.
 # "bottom": no look first; each feeder's picks move by how far off the nozzle's center
@@ -115,6 +118,10 @@ train_new = "multi-pad"
 # far below the part's top. Default: the profile's (0.3 on a LumenPnP, whose nozzles are
 # spring-loaded).
 # place_press = 0.3
+# How far (mm) below a part's top, as found by touch, later picks go: a part can jump up to
+# the tip as it is felt for, so its top is found a little high. Pick heights set by hand are
+# used as they are. Default: the profile's (0.3 on a LumenPnP).
+# pick_press = 0.3
 
 # Places you choose for this machine: where rejected parts are dropped, and where the
 # head waits. Easier: set them in the Studio (the setup wizard's discard and park page) by

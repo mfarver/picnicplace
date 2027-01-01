@@ -33,7 +33,7 @@ held part keeps its angle relative to the nozzle, so turning the nozzle turns th
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -53,7 +53,7 @@ from picnicplace.machine.errors import (
     UntrainableError,
     VisionError,
 )
-from picnicplace.machine.profile import Camera, LightColor, Location, Nozzle, Point
+from picnicplace.machine.profile import WHITE, Camera, LightColor, Location, Nozzle, Point
 from picnicplace.machine.service import MachineService
 from picnicplace.machine.sniff import SNIFF_STEP_MM, SniffError, floor_message, sniff
 from picnicplace.recorder import VISION_FUNCTIONS
@@ -115,6 +115,16 @@ EMBOSSED_SNIFF_BELOW_MM = 1.2
 below the tape's surface (the feeder's pick height): a sniff there goes this far below.
 On a real LumenPnP (2026-11-20), an LM63615 (WQFN) in 12 mm black embossed tape was not
 reached 0.5 mm below the surface."""
+STRIP_SEARCH_ABOVE_MM = 4.0
+"""A strip with no pick height is searched from this far above its parts' top at the
+board's height, not from safe Z: on a real LumenPnP (2026-12-15) the tops on four strips
+were 0.35 mm below to 0.6 mm above it, and stepping down from safe Z took over a minute."""
+STRIP_EMBOSSED_SEARCH_BELOW_MM = 2.5
+"""...and in embossed tape goes down to this far below the board's height, whatever the
+part's height: the part lies in a pocket below the tape's top, and the holders put the
+tape's top at about the board's. On the same machine a PMEG100V060 (0.95 mm) lay 1.5 mm
+below the board's height, and an SRN8040 (4 mm) below it too, 4.5 mm under where its top
+would have been on the board. The search stops at the first seal."""
 DEEPER_SNIFF_MM = 1.0
 """A sniff that reaches the bottom of its search without sealing searches once more, this
 much further down (never past the bottom of the nozzle's travel). On a real LumenPnP
@@ -133,6 +143,16 @@ than this off the nozzle's center sends the next picks from its feeder to the to
 AUTO_LOOKS = 3
 """How many picks then look with the top camera first, before trying the bottom camera's
 correction again (the top camera's picks keep teaching it meanwhile)."""
+EDGE_POCKET_SHIFT_MM = 1.0
+"""A pocket found by its edges (no sprocket holes in view: a version 2 Photon feeder) up
+to this far from the pick location is picked where it is; one further off is fed to the
+pick location. On a real machine those feeders stopped 1.4 to 2.0 mm off, at times with
+the part still under the cover film."""
+EDGE_LOOK_FEEDS = 2
+"""When no pocket is seen after feeding on, the run feeds and looks again up to this many
+times before picking where the feeder's setup says. The same tape looked at twice reads the
+same, but the next pocket may read better: on a real machine's version 2 feeder one look
+scored 4.3 (5.0 is needed) and the next, a feed later, 5.1."""
 SPECK_FRACTION = 0.25
 """Bottom vision leaves out bright specks smaller than this fraction of the part's
 smallest pad, such as a wound inductor's wire ends."""
@@ -140,9 +160,23 @@ FIT_RESIDUAL_MM = 0.15
 """Pads fitted with more than this left over (root mean square) are reported."""
 SIZE_TOLERANCE = 0.35
 """A part seen more than this fraction larger or smaller than its pads is reported."""
+WHOLE_LENGTH = 0.65
+WHOLE_WIDTH = 0.45
+"""An outline at least this much of a footprint's length and width is round a whole part,
+if a poorly seen one, and its longer side is the part's; a smaller one may be round one end
+of a chip or one row of leads. On a real LumenPnP a 6.3 mm electrolytic capacitor, only its
+two terminals bright (7.6 x 0.8 mm of 8.9 x 1.6), had turned 48 degrees on the nozzle, and
+was placed a quarter turn wrong; the many 0603s seen by one end only were placed right."""
 ELONGATED = 1.2
 """An outline longer than this times its width has two ways round, not four: its longer
 side is told from its shorter."""
+TAPE_TURN_MAX_DEG = 60.0
+"""Bottom vision that finds a part turned further than this from its tape's angle (a half
+turn aside, which the pads may show), near a quarter turn, took the wrong sides of a
+squarish outline for its long ones: the look fails rather than placing it a quarter turn
+wrong. On a real LumenPnP (2026-12-15) a TPS22918 (SOT-23-6, 2.9 x 2.8 mm with its leads)
+was placed 89 degrees off so. A heavy part can really turn on the tip, though: an SRN8040
+(8 x 8 mm) was seen, rightly, 35 degrees off."""
 SECOND_LOOK_DEG = 0.5
 """A part the bottom camera finds more than this many degrees from its place angle is
 turned by that much while still over the camera, and looked at again, and placed as that
@@ -353,8 +387,12 @@ def outline_matched(
     measured: tuple[float, float], body: Size | None, pads: Point | None
 ) -> tuple[Point | None, bool]:
     """Which outline the part's measures ``measured`` (mm, either way round) match: its
-    footprint's body (and True), or its pads' extent (and False); None if neither."""
+    footprint's body (and True), or its pads' extent (and False), whichever is nearer;
+    None if neither. Nearer, not first: a SOIC-8 seen by its leads, 6.1 by 4.3 mm, is
+    within the tolerance of its 3.9 by 4.9 mm body too, whose long side runs the other
+    way, and was turned a quarter turn wrong (2026-12-16)."""
     seen = sorted(measured)
+    best: tuple[float, Point, bool] | None = None
     for size, about_body in (
         (Point(x=body.x, y=body.y) if body is not None else None, True),
         (pads, False),
@@ -362,9 +400,33 @@ def outline_matched(
         if size is None:
             continue
         want = sorted((size.x, size.y))
-        if all(abs(m - e) <= SIZE_TOLERANCE * e for m, e in zip(seen, want, strict=True)):
-            return size, about_body
-    return None, False
+        off = max(abs(m - e) / e for m, e in zip(seen, want, strict=True))
+        if off <= SIZE_TOLERANCE and (best is None or off < best[0]):
+            best = (off, size, about_body)
+    return (best[1], best[2]) if best is not None else (None, False)
+
+
+def _whole(measured: tuple[float, float], sizes: Sequence[Size | Point | None]) -> bool:
+    """Whether an outline that matched none of a part's ``sizes`` is still long, and large
+    enough to be round the whole part, not one of its ends or one row of its leads (those
+    lie across the part's long side when the part itself is as it should be)."""
+    short, long = sorted(measured)
+    return long > ELONGATED * short and any(
+        long >= WHOLE_LENGTH * max(size.x, size.y) and short >= WHOLE_WIDTH * min(size.x, size.y)
+        for size in sizes
+        if size is not None
+    )
+
+
+def _long_way(body: Size | None, pads: Point | None) -> float | None:
+    """Which way a footprint's long side lies, in degrees (0 along X, 90 along Y); None if
+    it has none, or its body's and its pads' lie across each other."""
+    ways = {
+        0.0 if size.x > size.y else 90.0
+        for size in (Point(x=body.x, y=body.y) if body is not None else None, pads)
+        if size is not None and _elongated(size)
+    }
+    return ways.pop() if len(ways) == 1 else None
 
 
 def _footprint_center(part: Part | None, library: Library | None) -> tuple[Point, Point] | None:
@@ -446,6 +508,9 @@ class PlacementService:
         self.place_press: float | None = None
         """How far to press a part into the board when placing it (mm), from the config;
         None: the profile's."""
+        self.pick_press: float | None = None
+        """How far below a part's top, as found by touch, later picks go (mm), from the
+        config; None: the profile's."""
         self._loads: dict[str, NozzleLoad] = {}
         self._checks: dict[str, _HeldCheck] = {}
         """By nozzle ID, pick vacuum checks still running (``pick`` with ``defer``)."""
@@ -683,23 +748,45 @@ class PlacementService:
                 found += " (no sprocket holes seen: picked where the feeder's setup says)"
         if check is not None:
             self._check_loose(slot.label, check)
-            if check.part is False:
+            if check.holes == 0 and abs(check.along) > EDGE_POCKET_SHIFT_MM:
+                # No sprocket holes to go by (a version 2 Photon feeder's window covers
+                # them): its tape stopped short of the pick location, or past it. Feed on
+                # to bring the next pocket to it, rather than pick toward the window's
+                # ends, where the cover film or the window's edge may lie over the part.
+                pitch = self._feeders.feed_distance(slot)
+                behind = -check.along if check.along < 0 else pitch - check.along
+                behind = round(behind, 1)
+                check_along = check.along
+                unanswered = await self._feed(slot, distance=behind) or unanswered
+                check, late, more = await self._look_again(slot)
+                unanswered = late or unanswered
+                fed = (
+                    f" (fed {behind:g} mm more: the feeder had stopped its pocket "
+                    f"{check_along:+.2f} mm off the pick location){more}"
+                )
+            if check is not None and check.part is False:
                 # An empty pocket: feed once and look again.
                 unanswered = await self._feed(slot) or unanswered
-                check = await self._feeders.locate_pocket(slot)
-                self._check_loose(slot.label, check)
-                fed = " (fed once past an empty pocket)"
-                if check.part is False:
+                check, late, more = await self._look_again(slot)
+                unanswered = late or unanswered
+                fed += f" (fed once past an empty pocket){more}"
+                if check is not None and check.part is False:
                     # Seen empty twice: a part the camera cannot tell from an empty pocket
                     # (a gray ceramic capacitor in paper tape looks like one), or the reel's
                     # empty leader. The vacuum tells which: a pick that comes up empty is
                     # tried again, and after its tries pauses the run.
-                    fed = (
+                    fed = fed.replace(
+                        " (fed once past an empty pocket)",
                         " (fed once past an empty pocket; the next looked empty too, and was "
-                        "tried anyway)"
+                        "tried anyway)",
                     )
-            at = check.at
-            found = f" (pocket {check.along:+.2f} mm along, {check.across:+.2f} mm across)"
+            if check is None:
+                # Still not seen: as when the first look sees nothing.
+                at, found = self._learned(slot.id, base)
+                found += " (no pocket seen: picked where the feeder's setup says)"
+            else:
+                at = check.at
+                found = f" (pocket {check.along:+.2f} mm along, {check.across:+.2f} mm across)"
         elif how == "bottom":
             at, found = self._learned(slot.id, base)
         tape = self._feeders.tape_of(part)
@@ -724,15 +811,36 @@ class PlacementService:
         note = f" ({unanswered}; the part was there all the same)" if unanswered else ""
         return f"{nozzle.id} picked {what} from {slot.label}{fed}{found}{top}{why}{note}."
 
+    async def _look_again(self, slot: Slot) -> tuple[PocketCheck | None, str, str]:
+        """Look at a slot's pocket after feeding on. If none is seen, feed and look again,
+        up to ``EDGE_LOOK_FEEDS`` times. Returns the pocket (None if never seen), what to
+        say of a feed the feeder did not answer, and a note of the feeds it took."""
+        unanswered = ""
+        for feeds in range(EDGE_LOOK_FEEDS + 1):
+            if feeds:
+                unanswered = await self._feed(slot) or unanswered
+            try:
+                check = await self._feeders.locate_pocket(slot)
+            except NoSprocketHolesError as e:
+                log.info("%s (look %d of %d)", e, feeds + 1, EDGE_LOOK_FEEDS + 1)
+                continue
+            self._check_loose(slot.label, check)
+            times = "once" if feeds == 1 else f"{feeds} times"
+            return check, unanswered, f" (fed {times} more to see a pocket)" if feeds else ""
+        return None, unanswered, f" (fed {EDGE_LOOK_FEEDS} times more and saw no pocket)"
+
     async def _feed(
-        self, slot: Slot, meanwhile: Callable[[], Awaitable[None]] | None = None
+        self,
+        slot: Slot,
+        meanwhile: Callable[[], Awaitable[None]] | None = None,
+        distance: float | None = None,
     ) -> str:
         """Feed a slot before a pick, doing ``meanwhile`` (the head's travel) while the tape
         moves. A feed the feeder does not answer goes on all the same, saying so: the reply
         may have been lost though the tape moved, and the pocket check and the pick tell
         whether there is a part. Any other feeder error stops it."""
         try:
-            await self._feeders.feed(slot, meanwhile=meanwhile)
+            await self._feeders.feed(slot, distance, meanwhile=meanwhile)
         except FeedNotAnsweredError as e:
             log.warning("%s: %s; picking all the same", slot.label, e)
             return f"the feeder did not answer its feed ({e})"
@@ -786,8 +894,16 @@ class PlacementService:
         feeders.took_fixed(fixed_id)  # tried or taken, that pocket is done with
         if check is not None:
             self._check_tape(fixed_id, label, check)
+        tape = feeders.tape_of(part) if part is not None else None
+        below = None
+        if tape is not None and tape.kind == "embossed":
+            if search:
+                tall = part.height if part is not None and part.height is not None else 0.0
+                below = tall + STRIP_EMBOSSED_SEARCH_BELOW_MM
+            else:
+                below = EMBOSSED_SNIFF_BELOW_MM
         top = await self._take_counted(
-            fixed_id, how, nozzle, at, height, label, search, defer=defer
+            fixed_id, how, nozzle, at, height, label, search, below=below, defer=defer
         )
         self._loads[nozzle.id] = self._picked(nozzle, part, fixed_id, angle, at, base, how)
         what = part.id if part else "a part"
@@ -822,6 +938,13 @@ class PlacementService:
             return correction, ""
         if first:
             return "top", " (auto: top camera, the first pick from it in this run)"
+        if not self._feeders.is_fixed(source_id) and self._feeders.taught_for_feeder(
+            self._feeders.slot(source_id)
+        ):
+            # A version 2 Photon feeder: no fiducial, and its window covers the sprocket
+            # holes, so nothing else catches a feed that stops short (on a real machine, a
+            # quarter of its picks came up empty when picked blind).
+            return "top", " (auto: top camera, its feeder has no fiducial: looked every pick)"
         if self._feeders.learned(source_id) is None:
             return "top", " (auto: top camera, nothing learned of it yet)"
         looks, why = self._look.get(source_id, (0, ""))
@@ -851,11 +974,13 @@ class PlacementService:
         note = ""
         try:
             if search and top is None:
-                found = await self._search_take(nozzle, at, height, label, defer)
+                found = await self._search_take(
+                    nozzle, at, height, label, below or PART_SNIFF_BELOW_MM, defer
+                )
                 self._feeders.set_part_top(source_id, found, nozzle)
                 note = (
                     f" (no pick height set: found the part's top at Z {found:.2f} by touch, "
-                    "searching down from safe Z)"
+                    "searching down from just above the board's height)"
                 )
             elif self.sniff_heights and top is None:
                 depth = below or PART_SNIFF_BELOW_MM
@@ -889,7 +1014,9 @@ class PlacementService:
                     f"{found - height:+.2f} mm from the setup's height{deeper})"
                 )
             else:
-                await self._take(nozzle, at, height if top is None else top, label, defer)
+                if top is not None:
+                    height = self._pressed(nozzle, top)
+                await self._take(nozzle, at, height, label, defer)
         except MispickError:
             self._missed(source_id)
             raise
@@ -903,6 +1030,18 @@ class PlacementService:
             else:
                 self._look[source_id] = (looks - 1, why)
         return note
+
+    def _pressed(self, nozzle: Nozzle, top: float) -> float:
+        """How low to pick a part whose top was found by touch: a little below it, for with
+        suction on a part can jump up to a tip stepping slowly down to it, so its top is
+        found high and a pick that stops there may miss the next one. Never past the bottom
+        of the nozzle's travel."""
+        press = self.pick_press
+        if press is None:
+            press = self._machine.profile.pick_press
+        axis = self._machine.profile.axis(nozzle.z_axis)
+        lowest = (axis.min if nozzle.z_sign == 1 else -axis.max) - nozzle.z_offset
+        return min(top, max(top - press, lowest))
 
     def _learned(self, source_id: str, base: Point) -> tuple[Point, str]:
         """Where to pick with the bottom camera's correction, and a note saying so."""
@@ -1083,22 +1222,27 @@ class PlacementService:
         return found
 
     async def _search_take(
-        self, nozzle: Nozzle, at: Point, floor: float, label: str, defer: bool = False
+        self,
+        nozzle: Nozzle,
+        at: Point,
+        floor: float,
+        label: str,
+        below: float = PART_SNIFF_BELOW_MM,
+        defer: bool = False,
     ) -> float:
-        """Take a part whose top is not known by touch: step down onto it from safe Z to
-        a little below ``floor``. Returns its top."""
+        """Take a part whose top is not known by touch: step down onto it from a little
+        above ``floor`` (its top at the board's height; no higher than safe Z) to
+        ``below`` under it. Returns its top."""
         safe = self._machine.profile.safe_z
-        bottom = floor - PART_SNIFF_BELOW_MM
+        above = min(STRIP_SEARCH_ABOVE_MM, safe - floor)
         missed = (
-            f"{nozzle.label} searched down from safe Z (Z {safe:g}) to Z {bottom:.2f} over "
-            f"{label} and found no part: check there is a part in the pocket. If the strip's "
-            "holder sits lower than a board, set its pick height (the nozzle height at the "
-            "top of a part, in the Feeders workspace)"
+            f"{nozzle.label} searched down from Z {floor + above:.2f} to Z {floor - below:.2f} "
+            f"over {label} and found no part: check there is a part in the pocket. If the "
+            "strip's holder lifts its tape more than a few millimeters above a board, or sits "
+            "lower, set its pick height (the nozzle height at the top of a part, in the "
+            "Feeders workspace)"
         )
-        above = max(PART_SNIFF_ABOVE_MM, safe - floor)
-        return await self._sniff_take(
-            nozzle, at, floor, label, above, PART_SNIFF_BELOW_MM, missed, defer
-        )
+        return await self._sniff_take(nozzle, at, floor, label, above, below, missed, defer)
 
     def _view(
         self, camera: Camera, part: Part | None, library: Library | None, width: int
@@ -1209,16 +1353,34 @@ class PlacementService:
                 )
             return Look(center, seen, angle, note, "pads", flipped, residual, not missing)
         assert box is not None
-        dx, dy = self._machine.image_to_machine(
-            camera, (box.u - w / 2) * mm_per_px, (box.v - h / 2) * mm_per_px
-        )
-        seen = Point(x=dx, y=dy)
-        measured = (box.width * mm_per_px, box.height * mm_per_px)
         # What the outline is round: the part's body (a white chip's, lit), or its
         # pads' metal (a black body unseen against the nozzle).
         body = footprint.body if footprint is not None else None
         size = view.size
-        outline, about_body = outline_matched(measured, body, size if view.pads else None)
+        pads = size if view.pads else None
+        measured = (box.width * mm_per_px, box.height * mm_per_px)
+        outline, about_body = outline_matched(measured, body, pads)
+        beside = False
+        sizes = [(s.x / mm_per_px, s.y / mm_per_px) for s in (body, pads) if s is not None]
+        if outline is None and sizes:
+            # Something bright beside the part, such as a reflection, may be in its outline.
+            alone: PartBox | None = await vision(
+                "find_part_beside",
+                image,
+                view.search,
+                threshold,
+                view.speck,
+                sizes,
+                SIZE_TOLERANCE,
+            )
+            if alone is not None:
+                box, beside = alone, True
+                measured = (box.width * mm_per_px, box.height * mm_per_px)
+                outline, about_body = outline_matched(measured, body, pads)
+        dx, dy = self._machine.image_to_machine(
+            camera, (box.u - w / 2) * mm_per_px, (box.v - h / 2) * mm_per_px
+        )
+        seen = Point(x=dx, y=dy)
         # The outline's longer side, from image directions to machine ones, against the
         # footprint's: a long part has two ways round, a square one four.
         long_side = box.angle if box.width >= box.height else box.angle + 90
@@ -1227,6 +1389,19 @@ class PlacementService:
         along = 0.0 if outline is None or outline.x >= outline.y else 90.0
         period = 180.0 if outline is not None and _elongated(outline) else 90.0
         angle = nearest_angle(math.degrees(math.atan2(sy, sx)) - along, expected, period)
+        if outline is None:
+            along_long = _long_way(body, pads)
+            if along_long is not None and _whole(measured, (body, pads)):
+                # The part has a long side and so does what was seen: if that lies nearer
+                # across the angle taken than along it, the angle is a quarter turn wrong.
+                off = wrap(2 * (math.degrees(math.atan2(sy, sx)) - along_long - angle)) / 2
+                if abs(off) > 45.0:
+                    log.warning(
+                        "a part's outline measures %.2f x %.2f mm, not its footprint's size, and "
+                        "lies across the angle it would be placed at: not taken for the part",
+                        *measured,
+                    )
+                    return None
         center = Point(x=nozzle_at.x + dx, y=nozzle_at.y + dy)
         if view.pads is not None and not about_body:
             # Round the pads: the part's origin may not be their center.
@@ -1254,6 +1429,8 @@ class PlacementService:
                 if symmetric_half_turn(footprint)
                 else ", so which way round it is was taken from the tape."
             )
+        if beside:
+            note += " Something bright beside it was left out."
         return Look(center, seen, angle, note, "outline", False, error, outline is not None)
 
     async def align(self, nozzle: Nozzle, place_angle: float | None = None) -> str:
@@ -1262,7 +1439,19 @@ class PlacementService:
         part is measured as it will be placed and only the few degrees alignment finds are
         turned afterward: any error in where the nozzle's tip turns about then barely
         moves it. (On a real LumenPnP, two of eight 0603s turned 88 and 180 degrees after
-        alignment landed 0.3 to 0.45 mm off.)"""
+        alignment landed 0.3 to 0.45 mm off.) A part's own colored light goes back to the
+        usual one afterward, so the light does not stay colored through placing and the
+        picks after it, as if every part were seen so."""
+        try:
+            return await self._align_part(nozzle, place_angle)
+        finally:
+            camera = self._bottom_camera()
+            light = camera.light_output
+            color = self._machine.driver.light_colors.get(light) if light else None
+            if self._machine.connected and color is not None and color != WHITE:
+                await self._machine.light_for(camera)
+
+    async def _align_part(self, nozzle: Nozzle, place_angle: float | None) -> str:
         load = self._load(nozzle)
         camera = self._bottom_camera()
         assert camera.focus_height is not None
@@ -1391,6 +1580,14 @@ class PlacementService:
                 + ((first or found_other) and f".{(first or found_other).rstrip('.')}")
             )
         center, angle = look.center, look.angle
+        turned = abs(wrap(angle - expected))
+        if min(turned, 180.0 - turned) > TAPE_TURN_MAX_DEG:
+            raise VisionError(
+                f"the {camera.label.lower()} found the part on {nozzle.id} turned "
+                f"{wrap(angle - expected):+.0f} degrees from the tape's angle, further than "
+                "a part in a pocket can turn: it took the wrong sides for the part's long "
+                "ones. If this repeats, train the part (Placement panel)"
+            )
         offset = rotate(Point(x=center.x - nozzle_at.x, y=center.y - nozzle_at.y), -nozzle_angle)
         alignment = Alignment(
             dx=round(offset.x, 4), dy=round(offset.y, 4), angle=wrap(angle - nozzle_angle)

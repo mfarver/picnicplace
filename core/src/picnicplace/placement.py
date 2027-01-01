@@ -513,6 +513,9 @@ class PlacementService:
         config; None: the profile's."""
         self._loads: dict[str, NozzleLoad] = {}
         self._checks: dict[str, _HeldCheck] = {}
+        self._strip_pockets: dict[str, tuple[str, int]] = {}
+        """Each nozzle's strip or tray pocket just picked from, until the vacuum says the
+        part came up: (strip ID, pocket index)."""
         """By nozzle ID, pick vacuum checks still running (``pick`` with ``defer``)."""
         self._look: dict[str, tuple[int, str]] = {}
         """Auto correction: by slot or strip ID, how many more picks to look at with the
@@ -892,7 +895,7 @@ class PlacementService:
                 found += " (no sprocket holes seen: picked where the strip was taught)"
         elif how == "bottom":
             at, found = self._learned(fixed_id, base)
-        feeders.took_fixed(fixed_id)  # tried or taken, that pocket is done with
+        feeders.took_fixed(fixed_id, index)  # tried or taken, that pocket is done with
         if check is not None:
             self._check_tape(fixed_id, label, check)
         tape = feeders.tape_of(part) if part is not None else None
@@ -903,9 +906,13 @@ class PlacementService:
                 below = tall + STRIP_EMBOSSED_SEARCH_BELOW_MM
             else:
                 below = EMBOSSED_SNIFF_BELOW_MM
+        # Until the vacuum says the part came up: an empty pick gives the pocket back.
+        self._strip_pockets[nozzle.id] = (fixed_id, index)
         top = await self._take_counted(
             fixed_id, how, nozzle, at, height, label, search, below=below, defer=defer
         )
+        if nozzle.id not in self._checks:
+            self._strip_pockets.pop(nozzle.id, None)
         self._loads[nozzle.id] = self._picked(nozzle, part, fixed_id, angle, at, base, how)
         what = part.id if part else "a part"
         return f"{nozzle.id} picked {what} number {index + 1} from {label}{found}{top}{why}."
@@ -1020,6 +1027,7 @@ class PlacementService:
                 await self._take(nozzle, at, height, label, defer)
         except MispickError:
             self._missed(source_id)
+            self._return_pocket(nozzle.id)
             raise
         held_check = self._checks.get(nozzle.id)
         if held_check is not None:
@@ -1138,11 +1146,13 @@ class PlacementService:
             if self._checks.get(nozzle.id) is check:
                 del self._checks[nozzle.id]
         if held is not False:
+            self._strip_pockets.pop(nozzle.id, None)
             return
         await self._machine.suction(nozzle, False)
         self._loads.pop(nozzle.id, None)
         if check.source_id:
             self._missed(check.source_id)
+        self._return_pocket(nozzle.id)
         self._machine.recorder.event("mispick", nozzle=nozzle.id, source=check.source_id)
         error = check.missed(reading)
         if check.unanswered:
@@ -1173,8 +1183,18 @@ class PlacementService:
     def _drop_check(self, nozzle_id: str) -> None:
         """Stop a running pick check: the part is dropped or taken off anyway."""
         check = self._checks.pop(nozzle_id, None)
+        self._strip_pockets.pop(nozzle_id, None)
         if check is not None:
             check.task.cancel()
+
+    def _return_pocket(self, nozzle_id: str) -> None:
+        """After an empty pick from a strip or tray: try its pocket once more first, for
+        the part may still lie in it (on a real LumenPnP, a tip that stopped short of a
+        part sitting lower than the rest). A look with the top camera, if the pick makes
+        one, sees whether it is there; the sniff that follows an empty pick finds its top."""
+        pocket = self._strip_pockets.pop(nozzle_id, None)
+        if pocket is not None:
+            self._feeders.return_fixed(*pocket)
 
     def _missed(self, source_id: str) -> None:
         """After an empty pick: look with the top camera next time, and sniff again (the

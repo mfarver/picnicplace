@@ -1,7 +1,8 @@
 """Strips of tape and trays of parts held on the bed (fixed feeders).
 
-Parts come out in order, along each row and then row by row; each pick (taken or not)
-moves on to the next one, and when none are left the operator refills it. The run tests
+Parts come out in order, along each row and then row by row; each pick moves on to the
+next one (a pick that comes up empty tries its pocket once more first), and when none are
+left the operator refills it. The run tests
 use the demo board from ``test_run``, with one part moved from its Photon feeder to a
 strip or tray.
 """
@@ -124,6 +125,55 @@ def test_a_wide_part_from_a_strip(lumen: TestClient) -> None:  # noqa: F811
         ok(s.wait(s.post("/api/v1/feeders/fixed/T1/pocket")))
         pocket = lumen.get("/api/v1/feeders").json()["fixed"][0]["pocket"]
         assert (pocket["along"], pocket["across"]) == pytest.approx((0.15, -0.1), abs=0.05)
+
+
+def test_an_empty_pick_from_a_strip_tries_the_same_pocket_again(
+    lumen: TestClient,  # noqa: F811
+) -> None:
+    """The nozzle comes up from U2's strip empty, leaving the part in its pocket, as a tip
+    that stopped short of a part did on a real LumenPnP. The run tries that pocket again,
+    searching down for the part's top, rather than the next: no part is left behind in the
+    strip, and only one pocket is used."""
+    with connect(lumen) as s:
+        set_up(lumen, s)
+        library = lumen.app.state.ctx.library  # type: ignore[attr-defined]
+        mcu = library.find_part("EX-MCU-8")
+        put_taped(library, mcu, "embossed", 24.0, 12.0, library.tape_of(mcu).rotation)
+        publish(s)
+        strip = {
+            "label": "24 mm holder",
+            "kind": "strip",
+            "part_id": "EX-MCU-8",
+            "first": {"x": 150, "y": 250},
+            "step": {"x": -12, "y": 0},
+            "columns": 5,
+        }
+        move_to_bed(lumen, s, "EX-MCU-8", strip)
+
+        ctx = lumen.app.state.ctx  # type: ignore[attr-defined]
+        driver = ctx.machine.driver
+        pick = ctx.placement.pick
+        tried: list[tuple[str, Point]] = []
+
+        async def short_of_it(slot_id: str, nozzle: Any, *args: Any, **kw: Any) -> Any:
+            if slot_id == "T1":
+                if not tried:
+                    driver.misses[nozzle.id] = 1
+                tried.append((nozzle.id, ctx.feeders.next_fixed("T1")[1]))
+            return await pick(slot_id, nozzle, *args, **kw)
+
+        ctx.placement.pick = short_of_it
+        start = s.post("/api/v1/run/start", {"job_id": "demo", "skip_blocked": True})
+        op = ok(s.wait(start, limit=3000))
+        assert op["message"] == (
+            "finished: 4 placed, 1 blocked, 3 skipped (1 of 5 picks came up empty)"
+        )
+        assert check_landed(lumen, lumen.get("/api/v1/run").json()) == 4
+        # Both tries went to the first pocket, and the part in it is the one placed.
+        assert [at for _, at in tried] == [Point(x=150, y=250)] * 2
+        assert ctx.feeders._sim_fixed_taken["T1"] == {0}  # pyright: ignore[reportPrivateUsage]
+        t1 = lumen.get("/api/v1/feeders").json()["fixed"][0]
+        assert t1["remaining"] == 4 and t1["next"] == {"x": 138, "y": 250}
 
 
 def test_a_strip_taught_the_wrong_way_round_is_caught(

@@ -56,6 +56,9 @@ board_height = -27.5
 # (an 0603 set down just touching double-sided tape landed 0.45 mm off and lifted at one
 # end, 2026-11-18).
 place_press = 0.3
+# Later picks go this far below where a part's top was found by touch: with suction on, a
+# light part can jump up to a tip stepping slowly down to it, so its top is found high.
+pick_press = 0.3
 
 # Feeders talk Opulo's Photon protocol over RS-485, through the motherboard (M485).
 feeder_bus = "photon"

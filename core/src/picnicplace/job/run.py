@@ -724,8 +724,9 @@ def plan_job(
             issues.append(
                 Issue(
                     severity="warning",
-                    message=f"{f.id} has no pick height: its first pick searches down from "
-                    "safe Z for its parts' top, which is slow; setting the height is quicker",
+                    message=f"{f.id} has no pick height: its first pick searches down for "
+                    "its parts' top from 4 mm above the board's height, which is slow; setting "
+                    "the height is quicker",
                 )
             )
         if problem:

@@ -4290,6 +4290,12 @@ export interface components {
             /** Outputs */
             outputs: components["schemas"]["Output"][];
             /**
+             * Pick Press
+             * @description How far below a part's top, as found by touch, the nozzle goes on later picks (mm): a light part can jump up to a tip feeling slowly for it, so its top is found a little high. 0 for a nozzle without the travel to spare.
+             * @default 0
+             */
+            pick_press: number;
+            /**
              * Place Press
              * @description How far below a part's top, resting on the board, the nozzle goes to place it (mm): a spring-loaded nozzle presses the part into paste or tape. 0 for a nozzle without the travel to spare.
              * @default 0
@@ -6156,6 +6162,7 @@ export interface components {
             feeder: components["schemas"]["FeederState"] | null;
             learned: components["schemas"]["PickLearning"] | null;
             pick: components["schemas"]["Point"];
+            pick_offset: components["schemas"]["Point"] | null;
             pocket: components["schemas"]["PocketCheck"] | null;
             slot: components["schemas"]["Slot"];
             /** Warning */

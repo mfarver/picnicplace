@@ -1584,10 +1584,13 @@ class JobRunner:
                     await self._rescan(run)
                 run.message = "finding the board's fiducials"
                 run.current = RunStep(stage="board", action="finding_fiducials")
-                run.fix = await self._find_board(run)
+                fix = await self._find_board(run)
                 found = run.message
                 run.current = RunStep(stage="board", action="measuring_board")
-                run.board_z = await self._measure_board(run, run.fix)
+                run.board_z = await self._measure_board(run, fix)
+                # Kept only once its top is known: if that fails (the board sits high, say),
+                # the operator moves the board, and a resume must find and touch it again.
+                run.fix = fix
                 if run.board_z is not None:
                     found = f"{found}; {run.message}"
                 run.current = None
@@ -1780,6 +1783,10 @@ class JobRunner:
         slot = feeders.slot(slot_id)
         if feeders.fiducial_offset(feeders.bank(slot))[0] is None:
             return  # feeders without a known fiducial: picks go where the setup says
+        if feeders.taught_for_feeder(slot):
+            # Taught by eye for this feeder (a version 2 Photon feeder has no fiducial).
+            run.located.append(slot_id)
+            return
         run.message = f"finding the feeder fiducial at {slot.label.lower()}"
         run.current = RunStep(stage="item", action="finding_feeder", index=index)
         moved = await feeders.locate_feeder(slot)

@@ -36,8 +36,9 @@ consecutive picks come from the same tape.
 
 **Problems.** A pick that comes up empty is tried again, feeding the next part, up to
 ``PICK_ATTEMPTS`` times. A part bottom vision cannot find goes to the discard bin, and
-its placement is tried again later; with no discard location, the run parks the head and
-pauses for the operator to take the part off and say so (Part removed). A feeder
+its placement is tried again later; with no discard location, or a part that stays on the
+tip there, the run parks the head and pauses for the operator to take the part off and say
+so (Part removed). A feeder
 problem on one nozzle's pick (nothing picked after the tries, a pocket or strip it cannot
 use) lets the other nozzles pick, places every part held, and then pauses for it. Anything
 else pauses the run at once, with the parts already picked left on their nozzles: fix the
@@ -107,7 +108,7 @@ from picnicplace.machine.errors import (
 from picnicplace.machine.profile import MachineProfile, Point, Rect
 from picnicplace.machine.service import MachineService
 from picnicplace.machine.sniff import floor_message, sniff
-from picnicplace.placement import MispickError, PlacementService
+from picnicplace.placement import MispickError, PlacementError, PlacementService
 from picnicplace.schemas import Operation, WireModel
 from picnicplace.storage import write_atomic
 from picnicplace.vision.placed import (
@@ -724,8 +725,9 @@ def plan_job(
             issues.append(
                 Issue(
                     severity="warning",
-                    message=f"{f.id} has no pick height: its first pick searches down from "
-                    "safe Z for its parts' top, which is slow; setting the height is quicker",
+                    message=f"{f.id} has no pick height: its first pick searches down for "
+                    "its parts' top from 4 mm above the board's height, which is slow; setting "
+                    "the height is quicker",
                 )
             )
         if problem:
@@ -1276,6 +1278,7 @@ class JobRunner:
             )
         if not any(i.status == "pending" for i in plan.items):
             raise RunError("the job has nothing to place")
+        self._machine.check_vacuum()
         held = [load.nozzle for load in self._placement.state().loads]
         if held:
             raise RunError(
@@ -1366,6 +1369,7 @@ class JobRunner:
         run = self._need_run()
         if run.status != "paused":
             raise RunError(f"the run is {run.status}, not paused")
+        self._machine.check_vacuum()
         if self._job is None:
             # Read back after a restart: the job comes from its revision again.
             try:
@@ -1583,10 +1587,13 @@ class JobRunner:
                     await self._rescan(run)
                 run.message = "finding the board's fiducials"
                 run.current = RunStep(stage="board", action="finding_fiducials")
-                run.fix = await self._find_board(run)
+                fix = await self._find_board(run)
                 found = run.message
                 run.current = RunStep(stage="board", action="measuring_board")
-                run.board_z = await self._measure_board(run, run.fix)
+                run.board_z = await self._measure_board(run, fix)
+                # Kept only once its top is known: if that fails (the board sits high, say),
+                # the operator moves the board, and a resume must find and touch it again.
+                run.fix = fix
                 if run.board_z is not None:
                     found = f"{found}; {run.message}"
                 run.current = None
@@ -1779,6 +1786,10 @@ class JobRunner:
         slot = feeders.slot(slot_id)
         if feeders.fiducial_offset(feeders.bank(slot))[0] is None:
             return  # feeders without a known fiducial: picks go where the setup says
+        if feeders.taught_for_feeder(slot):
+            # Taught by eye for this feeder (a version 2 Photon feeder has no fiducial).
+            run.located.append(slot_id)
+            return
         run.message = f"finding the feeder fiducial at {slot.label.lower()}"
         run.current = RunStep(stage="item", action="finding_feeder", index=index)
         moved = await feeders.locate_feeder(slot)
@@ -1988,7 +1999,14 @@ class JobRunner:
                         "placement. Set a discard location (Calibration panel, Machine "
                         "workspace), and the run will do this itself."
                     ) from e
-                await self._placement.discard(nozzle)
+                try:
+                    await self._placement.discard(nozzle)
+                except PlacementError as stuck:
+                    # Still on the tip: parked out of the way, for the operator to take
+                    # off (Part removed); then the placement is picked again.
+                    item.discards += 1
+                    item.note = f"bottom vision failed ({e}), and {stuck}"
+                    raise RunError(f"{item.ref}: {stuck}") from stuck
                 del run.held[nozzle_id]
                 del batch[nozzle_id]
                 item.discards += 1

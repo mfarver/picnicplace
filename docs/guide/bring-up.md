@@ -35,6 +35,21 @@ with stock firmware; other machines need their own machine profile.
   nozzles; anywhere else, the left nozzle would hit the bed. The core homes only with the
   profile's whole home commands (`G28`), never Z alone. If you send G-code by hand, never
   send `G28 Z` away from X/Y home.
+- **Homing checks the vacuum.** After homing, with the nozzles up and clear, each nozzle's
+  vacuum is read with its pump off and then on (about a second each), and the home's
+  message ends with each one's open reading. Two problems stop picks until a later home
+  finds the vacuum working:
+  - **The readings do not move when the pump starts.** The vacuum sensors are not
+    answering, or the pump does not run. On a real LumenPnP the sensors' I2C bus hung:
+    every reading stayed where it was (both nozzles at -1,966,080, pumps on or off), and
+    a power cycle of the controller cleared it. Power it off and on, then home again.
+  - **An open nozzle reads as holding something**, once its vacuum levels are
+    calibrated. Take off whatever is on its tip, or clean a blocked tip, then home again.
+
+  The open reading moves from day to day (the stock firmware reads only the sensor's top
+  byte, so the weather and a warm pump move it in whole steps of 65,536); each nozzle's
+  threshold moves with it, as measured at homing and by the part-off check after each
+  placement.
 
 ## 1. Start the core and open the wizard
 
@@ -219,7 +234,23 @@ On the setup wizard's third stop:
 
 - [ ] Jog the top camera over the middle of the discard tray (or wherever rejected parts
       should go) and click **Set discard here**. A run drops a part the bottom camera
-      cannot find there, then tries that placement again.
+      cannot find there, checks with the vacuum that it let go, then tries that
+      placement again. A part that clings to the tip is let go once more, after the
+      nozzle jerks down and up three times and turns a quarter turn; if it is still
+      there, the run pauses with the nozzles raised: take it off and click **Part
+      removed**. To have parts taken down to 2 mm above the tray's floor before they
+      are let go, give the location the floor's height as `z` (in the config's
+      `[[machine.locations]]`, or the local profile). If the floor is out of the
+      nozzle's reach, give a height that lets parts go just above the bottom of its
+      travel: on a LumenPnP whose discard dish sat on the bed, N1 touched nothing at
+      Z −28.0, and `z = -30.0` lets an 0603 go at about −26.7.
+
+      Some parts cling without any vacuum, by static or by something on their tops: on
+      that LumenPnP, Vishay CRCW 0603 resistors stayed on an N045 tip with its air line
+      pulled off, until the tip was tapped with a grounded tool. Shaking freed one reel's
+      parts and not another's; Panasonic ERJ parts let go at once. Placing is not
+      affected: the paste holds the part, and the check after placing would catch one
+      that came back up.
 - [ ] Jog it to a spot out of your way where the head can wait, and click **Set park
       here**. A run that needs you (a strip or tray to refill, a part to take off a
       nozzle) moves the head there first.
@@ -258,6 +289,24 @@ effect at once. The reset button next to one forgets it.
       each slot's pick location. This is optional before a run: a run finds each
       feeder's fiducial on its first pick anyway. A correction belongs to the feeder it
       was found from; put another feeder in the slot and it is found again.
+- [ ] **Feeders whose pockets sit off.** Some feeders put the pocket somewhere other than
+      where their fiducial says: on a real LumenPnP two feeders sat 1.6 mm along the feed,
+      so a pick found its pocket that far off every time, and the windowed Photon feeders,
+      which hide the sprocket holes, can't be found by **Find pocket** at all. Feed until a
+      part is in the pick pocket, center the camera over it, and click **Pick is here**.
+      On a slot calibrated from its feeder's fiducial, that teaches the feeder's own offset
+      from it, shown under its pick location. The offset stays with the feeder (its ID),
+      wherever it is put, and is kept when its fiducial is found again, as every run does.
+      Black tape on a black feeder may need a longer exposure to see.
+- [ ] **Version 2 Photon feeders** (with a window over the tape) have no fiducial, so
+      **Calibrate** cannot find them. Teach each one's pick location over a pocket near
+      the middle of the window, not the last one before the edge the tape leaves by,
+      where a part may catch on its way up. The taught location belongs to the feeder in
+      the slot: a run picks there without looking for a fiducial, and **Calibrate** keeps
+      it. Move the feeder to another slot and teach it again. Its window covers the
+      sprocket holes, so **Find pocket** finds the pocket by its edges instead, and with
+      **auto** pick correction every pick from it looks first, feeding the tape on when
+      the feeder stopped it short.
 - [ ] Feed a few times, then **Find pocket**. It finds the sprocket holes and centers the
       camera on the next part's pocket. In paper tape, with the part's footprint body in
       the library, it also says whether the pocket holds a part, and sees parts lying
@@ -421,8 +470,8 @@ effect at once. The reset button next to one forgets it.
       them. Check them, then **Resume**. A jammed feeder or a failed pick pauses the run
       once the parts already on the other nozzles are placed; fix it and resume, or skip
       that placement. A part the bottom camera cannot find goes to the discard location;
-      without one, the run pauses: take the part off the nozzle, click **Part removed**,
-      and resume to pick it again.
+      without one, or if the part will not leave the tip there, the run pauses: take the
+      part off the nozzle, click **Part removed**, and resume to pick it again.
 - [ ] A pause that asks you to do something (a problem, or **Pause**) moves the head out
       of the way first, as for a refill below, and so does the end of a run, finished or
       stopped, for the board to come off. Why it paused shows in a red panel at the

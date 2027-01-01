@@ -47,8 +47,9 @@ from picnicplace.schemas import WireModel
 from picnicplace.vision.fiducial import find_circle, find_circles, find_hole, find_rims
 from picnicplace.vision.focus import sharpness
 from picnicplace.vision.pads import fit_pads
-from picnicplace.vision.part import find_part
+from picnicplace.vision.part import find_part, find_part_beside
 from picnicplace.vision.placed import find_board_pads, find_placed_chip
+from picnicplace.vision.pockets import find_pocket_rhythm
 from picnicplace.vision.sprockets import find_hole_rhythm, match_holes
 from picnicplace.vision.tape import loose_parts, pocket_darkness, pocket_ends
 from picnicplace.vision.token import find_opening
@@ -64,12 +65,14 @@ VISION_FUNCTIONS: dict[str, Callable[..., Any]] = {
     "find_hole": find_hole,
     "find_rims": find_rims,
     "find_hole_rhythm": find_hole_rhythm,
+    "find_pocket_rhythm": find_pocket_rhythm,
     "match_holes": match_holes,
     "loose_parts": loose_parts,
     "pocket_darkness": pocket_darkness,
     "pocket_ends": pocket_ends,
     "find_opening": find_opening,
     "find_part": find_part,
+    "find_part_beside": find_part_beside,
     "fit_pads": fit_pads,
     "find_placed_chip": find_placed_chip,
     "find_board_pads": find_board_pads,
